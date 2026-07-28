@@ -15,6 +15,19 @@
     - [ ] Might have a memory leak (VRAM model switching is ok)
     - [ ] Pythia 160M final layer logits capping problems
     - [ ] `BeamSearchScorer` import problem (at Qwen 1.8B Chat)
+- [ ] Migrate to `transformer-lens v3`  and use `TransformerBridge`
+    - [ ] ~200 -> +9000 models supported (including OLMo-2-1b and Qwen3-safeRL)
+        (https://huggingface.co/allenai/OLMo-2-0425-1B-early-training and https://huggingface.co/Qwen/Qwen3-4B-SafeRL)
+- [ ] Decouple code from dashboard (all actions should be callable from command line / scripts)
+- [ ] Batch prompts 
+    - [ ] load files with multiple prompts (one per line, jsonl, txt, etc)
+    - [ ] visualize one or average over multiple prompts
+    - [ ] save metrics only / or also activations for later inspection
+    - [ ] new subfolder for batch run (in cross-inspect)
+- [ ] Easy add metrics to dashboard
+    - [ ] standardize metric interface
+    - [ ] use writes code for metric in dashboard itself
+    - [ ] save / cache metric code for later reuse (loads automatically next session)
 - [x] Add activation metrics:
     - Residual anisotropy
     - Attention entropy
@@ -30,10 +43,14 @@
 - [x] Metrics dashboard - plot activation metrics across layers and tokens
 
 ## Second dashboard - "Cross-Inspect"
-- [ ] Load from first dashboard logs
-    - [ ] Average over prompts
-    - [ ] Compare two models side by side (metrics)
-    - [ ] Diff: same model, different prompts
-    - [ ] Diff: same prompt, different models
+- [x] Load from first dashboard logs
+    - [x] Average over prompts
+    - [x] Compare two models side by side (metrics)
+    - [x] Diff: same model, different prompts
+    - [x] Diff: same prompt, different models
+    - [x] Sort and filter by model, prompt, recency
+    - [ ] Absolute layer depth (if models have same number of layers)
+    - [x] Less bold text
+    - [ ] Allow delete of logs
 
 ## Third phase - AutoML using activation metrics

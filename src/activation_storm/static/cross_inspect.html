@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Activation Storm · Cross-Inspect</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=check_box,check_box_outline_blank,delete,filter_alt,refresh,swap_vert" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell cross-shell">
+      <section class="hero cross-hero">
+        <div class="hero-main">
+          <h1>Cross-Inspect</h1>
+          <p class="lede">Compare and aggregate logged prompt runs without loading a live model.</p>
+        </div>
+        <div class="hero-meta">
+          <span id="status-pill" class="pill idle">Idle</span>
+          <span id="run-count" class="meta-copy">Loading logged runs…</span>
+        </div>
+      </section>
+
+      <section class="cross-layout">
+        <aside class="cross-sidebar">
+          <section class="cross-panel">
+            <div class="cross-panel-header">
+              <div>
+                <p class="architecture-kicker">Run Selection</p>
+                <h2>Logged Runs</h2>
+              </div>
+              <div class="cross-inline-actions icon-actions">
+                <button id="refresh-runs-button" class="button-secondary icon-button" type="button" title="Refresh runs" aria-label="Refresh runs">
+                  <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+                </button>
+                <button id="select-all-button" class="button-secondary icon-button" type="button" title="Select or deselect all visible" aria-label="Select or deselect all visible">
+                  <span id="select-all-icon" class="material-symbols-outlined" aria-hidden="true">check_box_outline_blank</span>
+                </button>
+                <button id="clear-filters-toolbar-button" class="button-secondary icon-button" type="button" title="Reset filters and sorting" aria-label="Reset filters and sorting">
+                  <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+                </button>
+                <button id="sort-button" class="button-secondary icon-button" type="button" title="Sort options" aria-label="Sort options">
+                  <span class="material-symbols-outlined" aria-hidden="true">swap_vert</span>
+                </button>
+                <button id="filter-button" class="button-secondary icon-button" type="button" title="Filter options" aria-label="Filter options">
+                  <span class="material-symbols-outlined" aria-hidden="true">filter_alt</span>
+                </button>
+              </div>
+            </div>
+            <div class="cross-run-list-top">
+              <p class="cross-panel-note">Cross-Inspect reads JSONL metrics logs created by the main dashboard.</p>
+            </div>
+            <div id="run-list" class="run-list"></div>
+          </section>
+        </aside>
+
+        <section class="cross-main">
+          <section class="cross-panel cross-control-panel">
+            <div class="cross-panel-header">
+              <div>
+                <p class="architecture-kicker">Analysis Mode</p>
+                <h2>Selection Actions</h2>
+              </div>
+            </div>
+            <div class="cross-controls">
+              <label class="field">
+                <span>Action</span>
+                <select id="mode-select">
+                  <option value="aggregate_selected">Aggregate selected</option>
+                  <option value="compare_two_runs">Compare two runs</option>
+                  <option value="compare_groups">Compare Group A vs Group B</option>
+                </select>
+              </label>
+              <div class="cross-actions">
+                <button id="analyze-button" class="analysis-button" type="button">Run analysis</button>
+              </div>
+            </div>
+            <div id="selection-summary" class="cross-summary-row"></div>
+            <p id="selection-error" class="cross-error"></p>
+          </section>
+
+          <section class="cross-panel">
+            <div class="cross-panel-header">
+              <div>
+                <p class="architecture-kicker">Results</p>
+                <h2 id="results-title">Awaiting analysis</h2>
+              </div>
+              <p id="results-meta" class="meta-copy">Select logged runs and choose an action.</p>
+            </div>
+            <div id="group-summary" class="cross-group-summary"></div>
+            <div id="metric-sections" class="cross-metric-sections"></div>
+            <div id="delta-section" class="cross-delta-section"></div>
+          </section>
+        </section>
+      </section>
+    </main>
+
+    <dialog id="sort-dialog" class="architecture-dialog cross-dialog">
+      <div class="architecture-dialog-inner">
+        <div class="architecture-dialog-header">
+          <div>
+            <p class="architecture-kicker">Sort</p>
+            <h2>Sort Logged Runs</h2>
+          </div>
+          <button id="sort-close-button" class="button-secondary architecture-close" type="button">Close</button>
+        </div>
+        <div class="cross-dialog-body">
+          <label class="field">
+            <span>Sort by</span>
+            <select id="sort-select">
+              <option value="timestamp_desc">Datetime · newest first</option>
+              <option value="timestamp_asc">Datetime · oldest first</option>
+              <option value="model_asc">Model name · A to Z</option>
+              <option value="model_desc">Model name · Z to A</option>
+            </select>
+          </label>
+        </div>
+      </div>
+    </dialog>
+
+    <dialog id="filter-dialog" class="architecture-dialog cross-dialog">
+      <div class="architecture-dialog-inner">
+        <div class="architecture-dialog-header">
+          <div>
+            <p class="architecture-kicker">Filter</p>
+            <h2>Filter Logged Runs</h2>
+          </div>
+          <div class="cross-inline-actions">
+            <button id="clear-filters-button" class="button-secondary" type="button">Clear filters</button>
+            <button id="filter-close-button" class="button-secondary architecture-close" type="button">Close</button>
+          </div>
+        </div>
+        <div class="cross-dialog-body">
+          <label class="field">
+            <span>Datetime</span>
+            <select id="time-filter-select">
+              <option value="all">All logs</option>
+              <option value="30m">Last 30 min</option>
+              <option value="1h">Last 1 hour</option>
+              <option value="1d">Last day</option>
+              <option value="3d">Last 3 days</option>
+              <option value="7d">Last week</option>
+            </select>
+          </label>
+          <div class="cross-filter-stack">
+            <div class="cross-filter-group">
+              <span class="cross-filter-label">Model</span>
+              <div id="model-filter-options" class="cross-filter-options"></div>
+            </div>
+            <div class="cross-filter-group">
+              <span class="cross-filter-label">Layer count</span>
+              <div id="layer-filter-options" class="cross-filter-options"></div>
+            </div>
+            <div class="cross-filter-group">
+              <span class="cross-filter-label">Prompt mode</span>
+              <div id="mode-filter-options" class="cross-filter-options"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="/cross_inspect.js" defer></script>
+  </body>
+</html>
