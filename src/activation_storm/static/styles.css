@@ -901,11 +901,20 @@ button[disabled] {
   margin-bottom: 10px;
 }
 
-.cross-panel-header h2,
-.cross-metric-section-header h3 {
+.cross-panel-header h2 {
   margin: 0;
   color: var(--text-strong);
   font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.cross-metric-section-header h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
 }
 
 .cross-inline-actions,
@@ -922,6 +931,11 @@ button[disabled] {
 .cross-inline-actions button,
 .cross-actions button {
   width: auto;
+}
+
+.cross-inline-actions .button-secondary,
+.cross-dialog .button-secondary {
+  font-weight: 500;
 }
 
 .icon-button {
@@ -1073,8 +1087,13 @@ button[disabled] {
 }
 
 .run-card-top strong {
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.run-card.selected .run-card-top strong {
   color: var(--text-strong);
-  font-size: 0.9rem;
 }
 
 .run-card-time,
@@ -1101,11 +1120,13 @@ button[disabled] {
   color: var(--muted);
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid rgba(174, 193, 214, 0.08);
-  font-size: 0.8rem;
+  font-size: 0.78rem;
+  font-weight: 400;
 }
 
 .group-chip.active {
-  color: var(--text-strong);
+  color: var(--text);
+  font-weight: 500;
   border-color: rgba(169, 207, 241, 0.2);
   background: rgba(169, 207, 241, 0.1);
 }
@@ -1131,6 +1152,8 @@ button[disabled] {
 
 .cross-summary-card strong {
   color: var(--text-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
 }
 
 .cross-summary-card span {
@@ -1181,7 +1204,9 @@ button[disabled] {
 }
 
 .cross-metric-card-header strong {
-  color: var(--text-strong);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 500;
 }
 
 .cross-metric-card-header span,
