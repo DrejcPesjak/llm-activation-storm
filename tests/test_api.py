@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from activation_storm.activations import Activations
 from activation_storm.api import ActivationStormApp
 from activation_storm.logger import LoggerConfig, RunLogger
 from activation_storm.types import (
     ActivationMetrics,
     AttentionMetrics,
     ContributionMetrics,
-    FlowAnalysisResult,
     FlowStep,
     LayerAnalysis,
     LogitToken,
@@ -19,9 +19,35 @@ from activation_storm.types import (
 )
 
 
+FAKE_STEPS = [
+    FlowStep(
+        step_index=0,
+        layer_index=-1,
+        stage_id='embeddings',
+        stage_label='EMB',
+        rows=1,
+        cols=4,
+        scale=1.0,
+        encoded_field='AAAA',
+    ),
+    FlowStep(
+        step_index=1,
+        layer_index=0,
+        stage_id='attn_out',
+        stage_label='ATTN',
+        rows=1,
+        cols=4,
+        scale=1.0,
+        encoded_field='AAAA',
+    ),
+]
+
+
 class FakeAdapter:
+    """Stands in for a model file. Records what each run was asked to capture."""
+
     def __init__(self):
-        self.include_layer_analysis_calls: list[bool] = []
+        self.include_attention_calls: list[bool] = []
 
     def architecture_text(self) -> str:
         return "FakeModel(\n  (layers): FakeStack()\n)"
@@ -37,16 +63,30 @@ class FakeAdapter:
             default_prompt='The capital of France is',
         )
 
-    def analyze_prompt(
-        self,
-        prompt: str,
-        include_special_tokens: bool = False,
-        include_layer_analysis: bool = True,
-    ) -> FlowAnalysisResult:
+    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
         if not prompt.strip():
             raise ValueError('Prompt must not be empty.')
-        self.include_layer_analysis_calls.append(include_layer_analysis)
-        layer_analysis = [
+        self.include_attention_calls.append(include_attention)
+        return Activations(
+            model=self.model_info(),
+            prompt=prompt,
+            rendered_prompt=prompt,
+            tokens=['hello'],
+            token_ids=[42],
+            prompt_token_mask=[True],
+            positions=[0],
+            target_position=1,
+            target_token='hello',
+            target_token_id=42,
+            stages={},
+            attentions={} if include_attention else None,
+            steps=list(FAKE_STEPS),
+        )
+
+    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
+        if not activations.has_attention():
+            return []
+        return [
             LayerAnalysis(
                 layer_index=0,
                 top_tokens=[
@@ -66,40 +106,7 @@ class FakeAdapter:
                 attention_metrics=AttentionMetrics(0.55, 0.15, 0.25),
                 contribution_metrics=ContributionMetrics(0.8),
             ),
-        ] if include_layer_analysis else []
-        return FlowAnalysisResult(
-            model=self.model_info(),
-            tokens=['hello'],
-            hidden_width=4,
-            token_limit=1,
-            token_limit_applied=False,
-            steps=[
-                FlowStep(
-                    step_index=0,
-                    layer_index=-1,
-                    stage_id='embeddings',
-                    stage_label='EMB',
-                    rows=1,
-                    cols=4,
-                    scale=1.0,
-                    encoded_field='AAAA',
-                ),
-                FlowStep(
-                    step_index=1,
-                    layer_index=0,
-                    stage_id='attn_out',
-                    stage_label='ATTN',
-                    rows=1,
-                    cols=4,
-                    scale=1.0,
-                    encoded_field='AAAA',
-                )
-            ],
-            target_position=1,
-            target_token_id=42,
-            target_token='hello',
-            layer_analysis=layer_analysis,
-        )
+        ]
 
 
 class BrokenLogger:
@@ -139,7 +146,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload['target_position'], 1)
         self.assertEqual(payload['target_token'], 'hello')
         self.assertEqual(payload['layer_analysis'], [])
-        self.assertEqual(self.fake_adapter.include_layer_analysis_calls[-1], False)
+        self.assertEqual(self.fake_adapter.include_attention_calls[-1], False)
         self.assertEqual(list((Path(self.tempdir.name) / 'logs').glob('*')), [])
 
     def test_layer_analysis_payload_returns_analysis_only(self):
@@ -148,7 +155,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload['layer_analysis'][0]['top_tokens'][0]['token'], 'world')
         self.assertEqual(payload['layer_analysis'][1]['layer_index'], 1)
         self.assertEqual(payload['layer_analysis'][0]['activation_metrics']['kurtosis'], 2.5)
-        self.assertEqual(self.fake_adapter.include_layer_analysis_calls[-1], True)
+        self.assertEqual(self.fake_adapter.include_attention_calls[-1], True)
 
     def test_layer_analysis_payload_logs_metrics_record(self):
         log_dir = Path(self.tempdir.name) / 'logs'

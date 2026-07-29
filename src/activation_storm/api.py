@@ -34,44 +34,47 @@ class ActivationStormApp:
         return {"models": models, "default_model": default_model}
 
     def analyze(self, payload: dict) -> dict:
-        model_id = payload.get("model_id")
-        prompt = payload.get("prompt", "")
-        if not model_id:
-            raise ValueError("model_id is required.")
-        if model_id not in self.registry:
-            raise ValueError(f"Unknown model_id: {model_id}")
-        include_special_tokens = bool(payload.get("include_special_tokens", False))
-        return self.registry[model_id].analyze_prompt(
-            prompt,
-            include_special_tokens=include_special_tokens,
-            include_layer_analysis=False,
-        ).to_dict()
+        """The pictures the browser draws. No measuring, so no attention needed."""
+        model = self._model_for(payload)
+        activations = model.run(payload.get("prompt", ""), include_attention=False)
+        try:
+            return activations.flow_result().to_dict()
+        finally:
+            activations.release()
 
     def layer_analysis_payload(self, payload: dict) -> dict:
-        model_id = payload.get("model_id")
+        """The per-layer numbers, and the log line that records them."""
+        model = self._model_for(payload)
         prompt = payload.get("prompt", "")
-        if not model_id:
-            raise ValueError("model_id is required.")
-        if model_id not in self.registry:
-            raise ValueError(f"Unknown model_id: {model_id}")
         include_special_tokens = bool(payload.get("include_special_tokens", False))
-        result = self.registry[model_id].analyze_prompt(
-            prompt,
-            include_special_tokens=include_special_tokens,
-            include_layer_analysis=True,
-        )
-        self._log_metrics(
-            prompt=prompt,
-            include_special_tokens=include_special_tokens,
-            result=result,
-        )
-        result_dict = result.to_dict()
+
+        activations = model.run(prompt, include_attention=True)
+        try:
+            layer_analysis = model.compute_metrics(activations)
+            result = activations.flow_result(layer_analysis)
+            self._log_metrics(
+                prompt=prompt,
+                include_special_tokens=include_special_tokens,
+                result=result,
+            )
+            result_dict = result.to_dict()
+        finally:
+            activations.release()
+
         return {
             "target_position": result_dict["target_position"],
             "target_token_id": result_dict["target_token_id"],
             "target_token": result_dict["target_token"],
             "layer_analysis": result_dict["layer_analysis"],
         }
+
+    def _model_for(self, payload: dict):
+        model_id = payload.get("model_id")
+        if not model_id:
+            raise ValueError("model_id is required.")
+        if model_id not in self.registry:
+            raise ValueError(f"Unknown model_id: {model_id}")
+        return self.registry[model_id]
 
     def architecture_payload(self, model_id: str) -> dict:
         if not model_id:

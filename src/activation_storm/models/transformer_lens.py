@@ -8,14 +8,8 @@ import torch
 from transformer_lens import HookedTransformer
 from transformer_lens.loading_from_pretrained import get_official_model_name
 
-from ..analysis_metrics import (
-    compute_activation_kurtosis,
-    compute_attention_entropy_metrics,
-    compute_logit_shift_rms,
-    compute_participation_ratio,
-    compute_tensor_variance,
-    compute_top_energy_share,
-)
+from ..activations import Activations
+from ..analysis import build_layer_analysis
 from ..capture import (
     STAGE_SPECS,
     apply_logit_soft_cap,
@@ -24,16 +18,7 @@ from ..capture import (
     top_logit_tokens,
 )
 from ..loaded_model import LoadedModel
-from ..types import (
-    ActivationMetrics,
-    AttentionMetrics,
-    ContributionMetrics,
-    FlowAnalysisResult,
-    FlowStep,
-    LayerAnalysis,
-    LogitToken,
-    ModelInfo,
-)
+from ..types import FlowStep, LayerAnalysis, LogitToken, ModelInfo
 from .base import DEFAULT_PROMPTS, ModelFile
 
 
@@ -123,12 +108,7 @@ class TransformerLensModel(ModelFile):
             self._ensure_loaded()
             return f"{self._spec.label}\n{self._official_model_name}\n\n{self._model}"
 
-    def analyze_prompt(
-        self,
-        prompt: str,
-        include_special_tokens: bool = False,
-        include_layer_analysis: bool = True,
-    ) -> FlowAnalysisResult:
+    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
         clean_prompt = prompt.strip()
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
@@ -152,7 +132,7 @@ class TransformerLensModel(ModelFile):
             full_positions = list(range(len(token_ids)))
             visible_position_set = set(visible_positions)
 
-            cache_names = self._cache_names(include_layer_analysis=include_layer_analysis)
+            cache_names = self._cache_names(include_attention=include_attention)
             with torch.inference_mode():
                 _, cache = self._model.run_with_cache(
                     tokens,
@@ -164,29 +144,33 @@ class TransformerLensModel(ModelFile):
             tokens_display = [self._display_token(token_id) for token_id in token_ids]
             steps = self._build_steps_from_cache(cache=cache, positions=full_positions)
             target_position = len(token_ids) - 1
-            target_token_id = token_ids[target_position]
-            layer_analysis = []
-            if include_layer_analysis:
-                layer_analysis = self._build_layer_analysis(
-                    cache=cache,
-                    positions=full_positions,
-                    target_position=target_position,
-                )
 
-        model_info = self.model_info()
-        return FlowAnalysisResult(
-            model=model_info,
-            tokens=tokens_display,
-            hidden_width=model_info.layer_width,
-            token_limit=len(tokens_display),
-            token_limit_applied=False,
-            steps=steps,
-            visible_token_mask=[index in visible_position_set for index in range(len(token_ids))],
-            target_position=target_position,
-            target_token_id=target_token_id,
-            target_token=self._display_token(target_token_id),
-            layer_analysis=layer_analysis,
-        )
+            return Activations(
+                model=self.model_info(),
+                prompt=clean_prompt,
+                rendered_prompt=rendered_prompt,
+                tokens=tokens_display,
+                token_ids=token_ids,
+                prompt_token_mask=[
+                    index in visible_position_set for index in range(len(token_ids))
+                ],
+                positions=full_positions,
+                target_position=target_position,
+                target_token=self._display_token(token_ids[target_position]),
+                target_token_id=token_ids[target_position],
+                stages=self._stages_from_cache(cache),
+                attentions=self._attentions_from_cache(cache) if include_attention else None,
+                steps=steps,
+            )
+
+    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
+        with self._loaded_model.use(self.name):
+            self._ensure_loaded()
+            return build_layer_analysis(
+                activations,
+                project_to_logits=self._project_hidden_to_logits,
+                decode_token=self._display_token,
+            )
 
     def release(self) -> None:
         with self._loaded_model.busy():
@@ -257,17 +241,50 @@ class TransformerLensModel(ModelFile):
             raise RuntimeError(f"Computed prompt span exceeds rendered token sequence for {self.model_id}.")
         return list(range(start, end))
 
-    def _cache_names(self, include_layer_analysis: bool) -> list[str]:
+    def _cache_names(self, include_attention: bool) -> list[str]:
         model_info = self.model_info()
         names = ["hook_embed"]
         layer_stage_hooks = self._layer_stage_hooks()
         for layer_index in range(model_info.layer_count):
-            if include_layer_analysis:
+            if include_attention:
                 names.append(f"blocks.{layer_index}.attn.hook_pattern")
             names.extend(
                 f"blocks.{layer_index}.{hook_name}" for hook_name in layer_stage_hooks.values()
             )
         return names
+
+    def _stages_from_cache(self, cache: dict[str, torch.Tensor]) -> dict[int, dict[str, torch.Tensor]]:
+        """Pull the captured stages out of the cache, keyed layer -> stage name."""
+        model_info = self.model_info()
+        embedding = cache.get("hook_embed")
+        if embedding is None:
+            raise RuntimeError(f"Missing hook_embed in cache for {self.model_id}")
+        stages: dict[int, dict[str, torch.Tensor]] = {-1: {"embeddings": embedding[0]}}
+
+        layer_stage_hooks = self._layer_stage_hooks()
+        for layer_index in range(model_info.layer_count):
+            layer_stages: dict[str, torch.Tensor] = {}
+            for stage_id in model_info.stage_sequence:
+                if stage_id == "embeddings":
+                    continue
+                hook_name = f"blocks.{layer_index}.{layer_stage_hooks[stage_id]}"
+                tensor = cache.get(hook_name)
+                if tensor is None:
+                    raise RuntimeError(f"Missing {hook_name} in cache for {self.model_id}")
+                layer_stages[stage_id] = tensor[0]
+            stages[layer_index] = layer_stages
+
+        return stages
+
+    def _attentions_from_cache(self, cache: dict[str, torch.Tensor]) -> dict[int, torch.Tensor]:
+        attentions: dict[int, torch.Tensor] = {}
+        for layer_index in range(self.model_info().layer_count):
+            hook_name = f"blocks.{layer_index}.attn.hook_pattern"
+            tensor = cache.get(hook_name)
+            if tensor is None:
+                raise RuntimeError(f"Missing {hook_name} in cache for {self.model_id}")
+            attentions[layer_index] = tensor[0]
+        return attentions
 
     def _build_steps_from_cache(self, cache: dict[str, torch.Tensor], positions: list[int]) -> list[FlowStep]:
         model_info = self.model_info()
@@ -335,63 +352,7 @@ class TransformerLensModel(ModelFile):
             encoded_field=encode_signed_field(field, scale),
         )
 
-    def _build_layer_analysis(
-        self,
-        cache: dict[str, torch.Tensor],
-        positions: list[int],
-        target_position: int,
-    ) -> list[LayerAnalysis]:
-        model_info = self.model_info()
-        position_tensor = torch.tensor(positions, dtype=torch.long)
-        layer_analysis: list[LayerAnalysis] = []
-        embedding = cache.get("hook_embed")
-        if embedding is None:
-            raise RuntimeError(f"Missing hook_embed in cache for {self.model_id}")
-        previous_logits = self._project_hidden_to_logits(embedding[0, target_position, :])
 
-        layer_stage_hooks = self._layer_stage_hooks()
-        for layer_index in range(model_info.layer_count):
-            resid_hook_name = f"blocks.{layer_index}.{layer_stage_hooks['resid_after_mlp']}"
-            resid_tensor = cache.get(resid_hook_name)
-            if resid_tensor is None:
-                raise RuntimeError(f"Missing {resid_hook_name} in cache for {self.model_id}")
-            resid_field = resid_tensor[0].detach().float().cpu().index_select(0, position_tensor)
-            target_hidden = resid_tensor[0, target_position, :]
-            current_logits = self._project_hidden_to_logits(target_hidden)
-
-            pattern_hook_name = f"blocks.{layer_index}.attn.hook_pattern"
-            pattern_tensor = cache.get(pattern_hook_name)
-            if pattern_tensor is None:
-                raise RuntimeError(f"Missing {pattern_hook_name} in cache for {self.model_id}")
-            mean_entropy, sink_mass, sink_head_ratio = compute_attention_entropy_metrics(pattern_tensor[0])
-
-            layer_analysis.append(
-                LayerAnalysis(
-                    layer_index=layer_index,
-                    top_tokens=self._top_tokens_from_logits(current_logits),
-                    activation_metrics=ActivationMetrics(
-                        layer_variance=round(compute_tensor_variance(resid_field), 6),
-                        kurtosis=round(compute_activation_kurtosis(resid_field), 6),
-                        top_energy_share=round(compute_top_energy_share(resid_field), 6),
-                        participation_ratio=round(compute_participation_ratio(resid_field), 6),
-                    ),
-                    attention_metrics=AttentionMetrics(
-                        mean_entropy=round(mean_entropy, 6),
-                        sink_mass=round(sink_mass, 6),
-                        sink_head_ratio=round(sink_head_ratio, 6),
-                    ),
-                    contribution_metrics=ContributionMetrics(
-                        logit_shift_rms=round(compute_logit_shift_rms(current_logits, previous_logits), 6),
-                    ),
-                ),
-            )
-            previous_logits = current_logits
-
-        return layer_analysis
-
-    def _top_tokens_from_hidden(self, hidden: torch.Tensor) -> list[LogitToken]:
-        logits = self._project_hidden_to_logits(hidden)
-        return self._top_tokens_from_logits(logits)
 
     def _project_hidden_to_logits(self, hidden: torch.Tensor) -> torch.Tensor:
         residual = hidden.unsqueeze(0).unsqueeze(0)

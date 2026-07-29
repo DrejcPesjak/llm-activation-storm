@@ -13,14 +13,8 @@ from collections.abc import Callable
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from ..analysis_metrics import (
-    compute_activation_kurtosis,
-    compute_attention_entropy_metrics,
-    compute_logit_shift_rms,
-    compute_participation_ratio,
-    compute_tensor_variance,
-    compute_top_energy_share,
-)
+from ..activations import Activations
+from ..analysis import build_layer_analysis
 from ..capture import (
     STAGE_SPECS,
     build_flow_steps,
@@ -28,20 +22,19 @@ from ..capture import (
     top_logit_tokens,
 )
 from ..loaded_model import LoadedModel
-from ..types import (
-    ActivationMetrics,
-    AttentionMetrics,
-    ContributionMetrics,
-    FlowAnalysisResult,
-    FlowStep,
-    LayerAnalysis,
-    LogitToken,
-    ModelInfo,
-)
+from ..types import FlowStep, LayerAnalysis, LogitToken, ModelInfo
 from .base import DEFAULT_PROMPTS, ModelFile
 
 
 TL_STAGE_SEQUENCE = [stage_id for stage_id, _stage_label in STAGE_SPECS]
+
+
+def _drop_batch(sink: dict) -> dict:
+    """The forward hooks store [batch, seq, hidden]; Activations wants [seq, hidden]."""
+    return {
+        layer: {stage: tensor[0] for stage, tensor in stages.items()}
+        for layer, stages in sink.items()
+    }
 
 
 def build_model_files() -> list[tuple[str, Callable[[LoadedModel, str], ModelFile]]]:
@@ -81,25 +74,20 @@ class Gemma3SmallModel(ModelFile):
             self._ensure_loaded()
             return str(self._model)
 
-    def analyze_prompt(
-        self,
-        prompt: str,
-        include_special_tokens: bool = False,
-        include_layer_analysis: bool = True,
-    ) -> FlowAnalysisResult:
+    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
         clean_prompt = prompt.strip()
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
 
         with self._loaded_model.use(self.name):
             self._ensure_loaded()
-            if include_layer_analysis:
+            if include_attention:
                 self._ensure_attention_outputs_enabled()
 
             tokenized = self._tokenize_prompt(clean_prompt)
             input_ids = tokenized["input_ids"]
             attention_mask = tokenized["attention_mask"]
-            visible_positions, token_limit_applied = self._visible_positions(
+            visible_positions, _token_limit_applied = self._visible_positions(
                 prompt=clean_prompt,
                 input_ids=input_ids[0],
                 attention_mask=attention_mask[0],
@@ -122,7 +110,7 @@ class Gemma3SmallModel(ModelFile):
                     outputs = self._model(
                         input_ids=input_ids,
                         attention_mask=attention_mask,
-                        output_attentions=include_layer_analysis,
+                        output_attentions=include_attention,
                         logits_to_keep=1,
                     )
             finally:
@@ -135,30 +123,45 @@ class Gemma3SmallModel(ModelFile):
                 hidden_width=self._model_info.layer_width,
                 step_factory=FlowStep,
             )
-            target_position = int(attention_mask[0].sum().item()) - 1
+            target_position = sequence_length - 1
             target_token_id = int(input_ids[0, target_position].item())
-            layer_analysis = []
-            if include_layer_analysis:
-                layer_analysis = self._build_layer_analysis(
-                    sink=sink,
-                    attentions=outputs.attentions,
-                    positions=full_positions,
-                    target_position=target_position,
-                )
 
-        return FlowAnalysisResult(
-            model=self._model_info,
-            tokens=tokens,
-            hidden_width=self._model_info.layer_width,
-            token_limit=len(tokens),
-            token_limit_applied=token_limit_applied,
-            steps=steps,
-            visible_token_mask=[index in visible_position_set for index in range(len(token_ids))],
-            target_position=target_position,
-            target_token_id=target_token_id,
-            target_token=self._display_token(target_token_id),
-            layer_analysis=layer_analysis,
-        )
+            return Activations(
+                model=self._model_info,
+                prompt=clean_prompt,
+                rendered_prompt=self._format_chat(clean_prompt),
+                tokens=tokens,
+                token_ids=token_ids,
+                prompt_token_mask=[
+                    index in visible_position_set for index in range(len(token_ids))
+                ],
+                positions=full_positions,
+                target_position=target_position,
+                target_token=self._display_token(target_token_id),
+                target_token_id=target_token_id,
+                stages={layer: dict(stages) for layer, stages in _drop_batch(sink).items()},
+                attentions=self._attentions_by_layer(outputs.attentions) if include_attention else None,
+                steps=steps,
+            )
+
+    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
+        with self._loaded_model.use(self.name):
+            self._ensure_loaded()
+            return build_layer_analysis(
+                activations,
+                project_to_logits=self._project_hidden_to_logits,
+                decode_token=self._display_token,
+            )
+
+    def _attentions_by_layer(self, attentions) -> dict[int, torch.Tensor]:
+        """Gemma hands back a tuple of [batch, heads, query, src] tensors."""
+        if attentions is None:
+            return {}
+        return {
+            layer_index: layer_attention[0]
+            for layer_index, layer_attention in enumerate(attentions)
+            if layer_attention is not None
+        }
 
     def release(self) -> None:
         with self._loaded_model.busy():
@@ -249,74 +252,8 @@ class Gemma3SmallModel(ModelFile):
         text = text.replace("\n", "\\n")
         return text if text else " "
 
-    def _build_layer_analysis(
-        self,
-        sink: dict[int, dict[str, torch.Tensor]],
-        attentions,
-        positions: list[int],
-        target_position: int,
-    ) -> list[LayerAnalysis]:
-        positions_tensor = torch.tensor(positions, dtype=torch.long)
-        layer_analysis: list[LayerAnalysis] = []
-        embedding = sink.get(-1, {}).get("embeddings")
-        if embedding is None:
-            raise RuntimeError("Missing stage 'embeddings' for embedding layer")
-        previous_logits = self._project_hidden_to_logits(embedding[0, target_position, :])
 
-        for layer_index in sorted(index for index in sink if index >= 0):
-            layer_data = sink[layer_index]
-            resid = layer_data.get("resid_after_mlp")
-            if resid is None:
-                raise RuntimeError(f"Missing stage 'resid_after_mlp' for layer {layer_index}")
-            resid_field = resid[0].detach().float().cpu().index_select(0, positions_tensor)
-            target_hidden = resid[0, target_position, :]
-            current_logits = self._project_hidden_to_logits(target_hidden)
-            mean_entropy, sink_mass, sink_head_ratio = self._attention_metrics_for_layer(
-                attentions=attentions,
-                layer_index=layer_index,
-            )
 
-            layer_analysis.append(
-                LayerAnalysis(
-                    layer_index=layer_index,
-                    top_tokens=self._top_tokens_from_logits(current_logits),
-                    activation_metrics=ActivationMetrics(
-                        layer_variance=round(compute_tensor_variance(resid_field), 6),
-                        kurtosis=round(compute_activation_kurtosis(resid_field), 6),
-                        top_energy_share=round(compute_top_energy_share(resid_field), 6),
-                        participation_ratio=round(compute_participation_ratio(resid_field), 6),
-                    ),
-                    attention_metrics=AttentionMetrics(
-                        mean_entropy=round(mean_entropy, 6),
-                        sink_mass=round(sink_mass, 6),
-                        sink_head_ratio=round(sink_head_ratio, 6),
-                    ),
-                    contribution_metrics=ContributionMetrics(
-                        logit_shift_rms=round(compute_logit_shift_rms(current_logits, previous_logits), 6),
-                    ),
-                ),
-            )
-            previous_logits = current_logits
-
-        return layer_analysis
-
-    def _top_tokens_from_hidden(self, hidden: torch.Tensor) -> list[LogitToken]:
-        logits = self._project_hidden_to_logits(hidden)
-        return self._top_tokens_from_logits(logits)
-
-    def _attention_metrics_for_layer(
-        self,
-        attentions,
-        layer_index: int,
-    ) -> tuple[float, float, float]:
-        if attentions is None or len(attentions) <= layer_index:
-            return float("nan"), float("nan"), float("nan")
-
-        layer_attention = attentions[layer_index]
-        if layer_attention is None:
-            return float("nan"), float("nan"), float("nan")
-
-        return compute_attention_entropy_metrics(layer_attention[0])
 
     def _project_hidden_to_logits(self, hidden: torch.Tensor) -> torch.Tensor:
         lm_head = self._lm_head()

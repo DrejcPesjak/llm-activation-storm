@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from ..types import FlowAnalysisResult, ModelInfo
+from ..activations import Activations
+from ..types import LayerAnalysis, ModelInfo
 
 
 DEFAULT_PROMPTS = {
@@ -27,13 +28,16 @@ class ModelFile:
         """The `print(model)` text. Loads the model if it is not already loaded."""
         raise NotImplementedError
 
-    def analyze_prompt(
-        self,
-        prompt: str,
-        include_special_tokens: bool = False,
-        include_layer_analysis: bool = True,
-    ) -> FlowAnalysisResult:
-        """Run one prompt through the model."""
+    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
+        """Run one prompt through the model and hand back the raw activations.
+
+        Does no measuring. Set `include_attention` to False to skip capturing the
+        attention probabilities when nothing is going to look at them.
+        """
+        raise NotImplementedError
+
+    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
+        """Turn activations from `run()` into per-layer numbers."""
         raise NotImplementedError
 
     def release(self) -> None:
