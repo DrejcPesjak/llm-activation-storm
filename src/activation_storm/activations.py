@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from .types import FlowAnalysisResult, FlowStep, LayerAnalysis, ModelInfo
+from .types import FlowAnalysisResult, FlowStep, LayerAnalysis, LogitToken, ModelInfo
 
 
 class Activations:
@@ -31,6 +31,8 @@ class Activations:
         target_token_id: int,
         stages: dict[int, dict[str, torch.Tensor]],
         attentions: dict[int, torch.Tensor] | None = None,
+        layer_logits: dict[int, torch.Tensor] | None = None,
+        layer_top_tokens: dict[int, list[LogitToken]] | None = None,
         steps: list[FlowStep] | None = None,
     ) -> None:
         self.model = model
@@ -45,6 +47,8 @@ class Activations:
         self.target_token_id = target_token_id
         self._stages = stages
         self._attentions = attentions
+        self._layer_logits = layer_logits
+        self._layer_top_tokens = layer_top_tokens or {}
         # Temporary. The small pictures the browser draws are built during the
         # run for now; they move out to the web layer in a later phase, at which
         # point this field goes away.
@@ -76,6 +80,24 @@ class Activations:
 
     def has_attention(self) -> bool:
         return self._attentions is not None
+
+    def layer_logits(self, layer: int) -> torch.Tensor | None:
+        """What this layer would predict next, read through the unembedding.
+
+        Shaped `[vocab]`, at the last token only. `None` when the run did not
+        compute it, or when the model cannot do it at all -- some models cap
+        their final logits in a way that makes this meaningless.
+        """
+        if self._layer_logits is None:
+            return None
+        return self._layer_logits.get(layer)
+
+    def layer_top_tokens(self, layer: int) -> list[LogitToken]:
+        """The most likely next tokens according to this layer. Empty if unknown."""
+        return self._layer_top_tokens.get(layer, [])
+
+    def has_logits(self) -> bool:
+        return bool(self._layer_logits)
 
     def layer_numbers(self) -> list[int]:
         """The real layers, in order. Does not include the embeddings."""
@@ -110,4 +132,6 @@ class Activations:
         """Drop every tensor. Safe to call more than once."""
         self._stages = {}
         self._attentions = None
+        self._layer_logits = None
+        self._layer_top_tokens = {}
         self.steps = []

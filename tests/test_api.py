@@ -48,6 +48,7 @@ class FakeAdapter:
 
     def __init__(self):
         self.include_attention_calls: list[bool] = []
+        self.include_logits_calls: list[bool] = []
 
     def architecture_text(self) -> str:
         return "FakeModel(\n  (layers): FakeStack()\n)"
@@ -63,10 +64,17 @@ class FakeAdapter:
             default_prompt='The capital of France is',
         )
 
-    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
+    def run(
+        self,
+        prompt: str,
+        *,
+        include_attention: bool = True,
+        include_logits: bool = True,
+    ) -> Activations:
         if not prompt.strip():
             raise ValueError('Prompt must not be empty.')
         self.include_attention_calls.append(include_attention)
+        self.include_logits_calls.append(include_logits)
         return Activations(
             model=self.model_info(),
             prompt=prompt,
@@ -147,6 +155,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload['target_token'], 'hello')
         self.assertEqual(payload['layer_analysis'], [])
         self.assertEqual(self.fake_adapter.include_attention_calls[-1], False)
+        self.assertEqual(self.fake_adapter.include_logits_calls[-1], False)
         self.assertEqual(list((Path(self.tempdir.name) / 'logs').glob('*')), [])
 
     def test_layer_analysis_payload_returns_analysis_only(self):
@@ -156,6 +165,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload['layer_analysis'][1]['layer_index'], 1)
         self.assertEqual(payload['layer_analysis'][0]['activation_metrics']['kurtosis'], 2.5)
         self.assertEqual(self.fake_adapter.include_attention_calls[-1], True)
+        self.assertEqual(self.fake_adapter.include_logits_calls[-1], True)
 
     def test_layer_analysis_payload_logs_metrics_record(self):
         log_dir = Path(self.tempdir.name) / 'logs'

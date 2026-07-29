@@ -23,7 +23,7 @@ from ..capture import (
 )
 from ..loaded_model import LoadedModel
 from ..types import FlowStep, LayerAnalysis, LogitToken, ModelInfo
-from .base import DEFAULT_PROMPTS, ModelFile
+from .base import DEFAULT_PROMPTS, ModelFile, simple_logit_lens
 
 
 TL_STAGE_SEQUENCE = [stage_id for stage_id, _stage_label in STAGE_SPECS]
@@ -74,7 +74,13 @@ class Gemma3SmallModel(ModelFile):
             self._ensure_loaded()
             return str(self._model)
 
-    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
+    def run(
+        self,
+        prompt: str,
+        *,
+        include_attention: bool = True,
+        include_logits: bool = True,
+    ) -> Activations:
         clean_prompt = prompt.strip()
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
@@ -125,6 +131,16 @@ class Gemma3SmallModel(ModelFile):
             )
             target_position = sequence_length - 1
             target_token_id = int(input_ids[0, target_position].item())
+            stages = _drop_batch(sink)
+
+            layer_logits = layer_top_tokens = None
+            if include_logits:
+                layer_logits = self._logits_by_layer(stages, target_position)
+                layer_top_tokens = {
+                    layer: self._top_tokens_from_logits(logits)
+                    for layer, logits in layer_logits.items()
+                    if layer >= 0
+                }
 
             return Activations(
                 model=self._model_info,
@@ -139,19 +155,27 @@ class Gemma3SmallModel(ModelFile):
                 target_position=target_position,
                 target_token=self._display_token(target_token_id),
                 target_token_id=target_token_id,
-                stages={layer: dict(stages) for layer, stages in _drop_batch(sink).items()},
+                stages=stages,
                 attentions=self._attentions_by_layer(outputs.attentions) if include_attention else None,
+                layer_logits=layer_logits,
+                layer_top_tokens=layer_top_tokens,
                 steps=steps,
             )
 
     def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
-        with self._loaded_model.use(self.name):
-            self._ensure_loaded()
-            return build_layer_analysis(
-                activations,
-                project_to_logits=self._project_hidden_to_logits,
-                decode_token=self._display_token,
-            )
+        return build_layer_analysis(activations)
+
+    def _logits_by_layer(
+        self,
+        stages: dict[int, dict[str, torch.Tensor]],
+        target_position: int,
+    ) -> dict[int, torch.Tensor]:
+        """Read every layer's hidden state at the last token as logits."""
+        logits = {-1: self._project_hidden_to_logits(stages[-1]["embeddings"][target_position, :])}
+        for layer in sorted(layer for layer in stages if layer >= 0):
+            hidden = stages[layer]["resid_after_mlp"][target_position, :]
+            logits[layer] = self._project_hidden_to_logits(hidden)
+        return logits
 
     def _attentions_by_layer(self, attentions) -> dict[int, torch.Tensor]:
         """Gemma hands back a tuple of [batch, heads, query, src] tensors."""
@@ -257,8 +281,16 @@ class Gemma3SmallModel(ModelFile):
 
     def _project_hidden_to_logits(self, hidden: torch.Tensor) -> torch.Tensor:
         lm_head = self._lm_head()
-        residual = hidden.unsqueeze(0).unsqueeze(0).to(device=lm_head.weight.device, dtype=lm_head.weight.dtype)
-        return lm_head(self._final_norm_module()(residual))[0, 0, :]
+        # The move onto the head's device and dtype has to happen BEFORE the norm.
+        # Doing it afterwards changes the numbers.
+        return simple_logit_lens(
+            hidden,
+            prepare=lambda residual: residual.to(
+                device=lm_head.weight.device, dtype=lm_head.weight.dtype
+            ),
+            apply_norm=self._final_norm_module(),
+            unembed=lm_head,
+        )
 
     def _top_tokens_from_logits(self, logits: torch.Tensor) -> list[LogitToken]:
         return top_logit_tokens(logits, self._display_token, LogitToken)

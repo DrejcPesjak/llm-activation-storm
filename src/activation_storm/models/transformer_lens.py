@@ -12,14 +12,13 @@ from ..activations import Activations
 from ..analysis import build_layer_analysis
 from ..capture import (
     STAGE_SPECS,
-    apply_logit_soft_cap,
     encode_signed_field,
     signed_scale,
     top_logit_tokens,
 )
 from ..loaded_model import LoadedModel
 from ..types import FlowStep, LayerAnalysis, LogitToken, ModelInfo
-from .base import DEFAULT_PROMPTS, ModelFile
+from .base import DEFAULT_PROMPTS, ModelFile, simple_logit_lens
 
 
 @dataclass(frozen=True)
@@ -108,7 +107,13 @@ class TransformerLensModel(ModelFile):
             self._ensure_loaded()
             return f"{self._spec.label}\n{self._official_model_name}\n\n{self._model}"
 
-    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
+    def run(
+        self,
+        prompt: str,
+        *,
+        include_attention: bool = True,
+        include_logits: bool = True,
+    ) -> Activations:
         clean_prompt = prompt.strip()
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
@@ -144,6 +149,16 @@ class TransformerLensModel(ModelFile):
             tokens_display = [self._display_token(token_id) for token_id in token_ids]
             steps = self._build_steps_from_cache(cache=cache, positions=full_positions)
             target_position = len(token_ids) - 1
+            stages = self._stages_from_cache(cache)
+
+            layer_logits = layer_top_tokens = None
+            if include_logits:
+                layer_logits = self._logits_by_layer(stages, target_position)
+                layer_top_tokens = {
+                    layer: self._top_tokens_from_logits(logits)
+                    for layer, logits in layer_logits.items()
+                    if layer >= 0
+                }
 
             return Activations(
                 model=self.model_info(),
@@ -158,19 +173,27 @@ class TransformerLensModel(ModelFile):
                 target_position=target_position,
                 target_token=self._display_token(token_ids[target_position]),
                 target_token_id=token_ids[target_position],
-                stages=self._stages_from_cache(cache),
+                stages=stages,
                 attentions=self._attentions_from_cache(cache) if include_attention else None,
+                layer_logits=layer_logits,
+                layer_top_tokens=layer_top_tokens,
                 steps=steps,
             )
 
     def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
-        with self._loaded_model.use(self.name):
-            self._ensure_loaded()
-            return build_layer_analysis(
-                activations,
-                project_to_logits=self._project_hidden_to_logits,
-                decode_token=self._display_token,
-            )
+        return build_layer_analysis(activations)
+
+    def _logits_by_layer(
+        self,
+        stages: dict[int, dict[str, torch.Tensor]],
+        target_position: int,
+    ) -> dict[int, torch.Tensor]:
+        """Read every layer's hidden state at the last token as logits."""
+        logits = {-1: self._project_hidden_to_logits(stages[-1]["embeddings"][target_position, :])}
+        for layer in sorted(layer for layer in stages if layer >= 0):
+            hidden = stages[layer]["resid_after_mlp"][target_position, :]
+            logits[layer] = self._project_hidden_to_logits(hidden)
+        return logits
 
     def release(self) -> None:
         with self._loaded_model.busy():
@@ -355,11 +378,13 @@ class TransformerLensModel(ModelFile):
 
 
     def _project_hidden_to_logits(self, hidden: torch.Tensor) -> torch.Tensor:
-        residual = hidden.unsqueeze(0).unsqueeze(0)
-        if self._model.cfg.normalization_type is not None:
-            residual = self._model.ln_final(residual)
-        logits = self._model.unembed(residual)[0, 0, :]
-        return apply_logit_soft_cap(logits, self._model.cfg.output_logits_soft_cap)
+        config = self._model.cfg
+        return simple_logit_lens(
+            hidden,
+            apply_norm=self._model.ln_final if config.normalization_type is not None else None,
+            unembed=self._model.unembed,
+            soft_cap=config.output_logits_soft_cap,
+        )
 
     def _top_tokens_from_logits(self, logits: torch.Tensor) -> list[LogitToken]:
         return top_logit_tokens(logits, self._display_token, LogitToken)

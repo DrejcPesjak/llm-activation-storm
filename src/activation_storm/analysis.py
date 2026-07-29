@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-
-import torch
 
 from .activations import Activations
 from .analysis_metrics import (
@@ -14,38 +11,31 @@ from .analysis_metrics import (
     compute_tensor_variance,
     compute_top_energy_share,
 )
-from .capture import top_logit_tokens
 from .types import (
     ActivationMetrics,
     AttentionMetrics,
     ContributionMetrics,
     LayerAnalysis,
-    LogitToken,
 )
 
 
 NOT_AVAILABLE = float("nan")
 
 
-def build_layer_analysis(
-    activations: Activations,
-    project_to_logits: Callable[[torch.Tensor], torch.Tensor],
-    decode_token: Callable[[int], str],
-) -> list[LayerAnalysis]:
+def build_layer_analysis(activations: Activations) -> list[LayerAnalysis]:
     """Turn one prompt's activations into per-layer numbers.
 
-    Both model files used to carry their own near-identical copy of this. The only
-    real difference was where the attention probabilities came from, and the
-    Activations object now hides that.
+    Both model files used to carry their own near-identical copy of this. The
+    differences were where the attention probabilities came from and how the
+    model reads a hidden state as logits. Both now happen during the run, so this
+    only has to read plain tensors.
     """
-    target_position = activations.target_position
-    previous_logits = project_to_logits(activations.embeddings()[target_position, :])
+    previous_logits = activations.layer_logits(-1)
 
     layer_analysis: list[LayerAnalysis] = []
     for layer in activations.layer_numbers():
-        residual = activations.residual(layer)
-        residual_field = activations.selected(residual)
-        current_logits = project_to_logits(residual[target_position, :])
+        residual_field = activations.selected(activations.residual(layer))
+        current_logits = activations.layer_logits(layer)
 
         attention = activations.attention(layer)
         if attention is None:
@@ -53,10 +43,15 @@ def build_layer_analysis(
         else:
             mean_entropy, sink_mass, sink_head_ratio = compute_attention_entropy_metrics(attention)
 
+        if current_logits is None or previous_logits is None:
+            logit_shift_rms = NOT_AVAILABLE
+        else:
+            logit_shift_rms = compute_logit_shift_rms(current_logits, previous_logits)
+
         layer_analysis.append(
             LayerAnalysis(
                 layer_index=layer,
-                top_tokens=top_logit_tokens(current_logits, decode_token, LogitToken),
+                top_tokens=activations.layer_top_tokens(layer),
                 activation_metrics=ActivationMetrics(
                     layer_variance=_round(compute_tensor_variance(residual_field)),
                     kurtosis=_round(compute_activation_kurtosis(residual_field)),
@@ -69,7 +64,7 @@ def build_layer_analysis(
                     sink_head_ratio=_round(sink_head_ratio),
                 ),
                 contribution_metrics=ContributionMetrics(
-                    logit_shift_rms=_round(compute_logit_shift_rms(current_logits, previous_logits)),
+                    logit_shift_rms=_round(logit_shift_rms),
                 ),
             ),
         )

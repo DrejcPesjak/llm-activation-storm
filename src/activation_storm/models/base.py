@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
+import torch
+
 from ..activations import Activations
+from ..capture import apply_logit_soft_cap
 from ..types import LayerAnalysis, ModelInfo
 
 
@@ -8,6 +13,38 @@ DEFAULT_PROMPTS = {
     "base": "The capital of France is",
     "chat": "Who is the best basketball player of all time?",
 }
+
+
+def simple_logit_lens(
+    hidden: torch.Tensor,
+    *,
+    unembed: Callable[[torch.Tensor], torch.Tensor],
+    prepare: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    apply_norm: Callable[[torch.Tensor], torch.Tensor] | None = None,
+    soft_cap: float | None = None,
+) -> torch.Tensor:
+    """Read one layer's hidden state as if it were the model's final output.
+
+    Needs the model's own final norm and unembedding matrix, which is why this
+    lives with the model files rather than with the metrics.
+
+    The steps are separate arguments because the two backends genuinely differ,
+    and the order changes the numbers:
+
+    - `prepare` runs first. Gemma needs the values moved onto the unembedding
+      matrix's device and dtype *before* the norm is applied.
+    - `apply_norm` is skipped entirely for models that have no final norm.
+    - `soft_cap` is applied last, and only some models have one.
+
+    Takes `[width]`, gives back `[vocab]`.
+    """
+    residual = hidden.unsqueeze(0).unsqueeze(0)
+    if prepare is not None:
+        residual = prepare(residual)
+    if apply_norm is not None:
+        residual = apply_norm(residual)
+    logits = unembed(residual)[0, 0, :]
+    return apply_logit_soft_cap(logits, soft_cap)
 
 
 class ModelFile:

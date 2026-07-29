@@ -36,7 +36,9 @@ class ActivationStormApp:
     def analyze(self, payload: dict) -> dict:
         """The pictures the browser draws. No measuring, so no attention needed."""
         model = self._model_for(payload)
-        activations = model.run(payload.get("prompt", ""), include_attention=False)
+        activations = model.run(
+            payload.get("prompt", ""), include_attention=False, include_logits=False
+        )
         try:
             return activations.flow_result().to_dict()
         finally:
