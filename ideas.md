@@ -18,7 +18,13 @@
 - [ ] Migrate to `transformer-lens v3`  and use `TransformerBridge`
     - [ ] ~200 -> +9000 models supported (including OLMo-2-1b and Qwen3-safeRL)
         (https://huggingface.co/allenai/OLMo-2-0425-1B-early-training and https://huggingface.co/Qwen/Qwen3-4B-SafeRL)
+- [ ] Input checking (no empty strings, strip whitespace, etc)
+- [ ] Multi-token generation
+    - Its still just a single matrix of activations (per layer)
 - [ ] Decouple code from dashboard (all actions should be callable from command line / scripts)
+- [ ] Add ipynb support (so it can be run on Google Colab or Kaggle):
+    - [ ] 1 notebook, code api only
+    - [ ] 1 notebook, dashboard spinup (serve_kernel_port_as_iframe, or serve_kernel_port_as_window)
 - [ ] Batch prompts 
     - [ ] load files with multiple prompts (one per line, jsonl, txt, etc)
     - [ ] visualize one or average over multiple prompts
@@ -52,5 +58,6 @@
     - [ ] Absolute layer depth (if models have same number of layers)
     - [x] Less bold text
     - [ ] Allow delete of logs
+    - [ ] Allow archive of logs (just move to some outside folder)
 
 ## Third phase - AutoML using activation metrics
