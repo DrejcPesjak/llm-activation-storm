@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import gc
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -106,7 +105,6 @@ PARALLEL_LAYER_STAGE_HOOKS = {
 
 class TransformerLensModel(ModelFile):
     def __init__(self, spec: TLModelSpec, loaded_model: LoadedModel, name: str) -> None:
-        self._lock = threading.Lock()
         self._loaded_model = loaded_model
         self._spec = spec
         self.model_id = spec.model_id
@@ -121,8 +119,7 @@ class TransformerLensModel(ModelFile):
         return self._model_info
 
     def architecture_text(self) -> str:
-        self._loaded_model.activate(self.name)
-        with self._lock:
+        with self._loaded_model.use(self.name):
             self._ensure_loaded()
             return f"{self._spec.label}\n{self._official_model_name}\n\n{self._model}"
 
@@ -136,8 +133,7 @@ class TransformerLensModel(ModelFile):
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
 
-        self._loaded_model.activate(self.name)
-        with self._lock:
+        with self._loaded_model.use(self.name):
             self._ensure_loaded()
             rendered_prompt = self._render_prompt(clean_prompt)
             tokens = self._model.to_tokens(rendered_prompt, move_to_device=True)
@@ -193,7 +189,7 @@ class TransformerLensModel(ModelFile):
         )
 
     def release(self) -> None:
-        with self._lock:
+        with self._loaded_model.busy():
             if self._model is None:
                 return
             self._model = None

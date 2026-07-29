@@ -8,7 +8,6 @@ single consumer GPU alongside everything else.
 from __future__ import annotations
 
 import gc
-import threading
 from collections.abc import Callable
 
 import torch
@@ -56,7 +55,6 @@ class Gemma3SmallModel(ModelFile):
     label = "Gemma 3 4B IT"
 
     def __init__(self, loaded_model: LoadedModel, name: str) -> None:
-        self._lock = threading.Lock()
         self._loaded_model = loaded_model
         self.name = name
         self._model = None
@@ -79,8 +77,7 @@ class Gemma3SmallModel(ModelFile):
         return self._model_info
 
     def architecture_text(self) -> str:
-        self._loaded_model.activate(self.name)
-        with self._lock:
+        with self._loaded_model.use(self.name):
             self._ensure_loaded()
             return str(self._model)
 
@@ -94,8 +91,7 @@ class Gemma3SmallModel(ModelFile):
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
 
-        self._loaded_model.activate(self.name)
-        with self._lock:
+        with self._loaded_model.use(self.name):
             self._ensure_loaded()
             if include_layer_analysis:
                 self._ensure_attention_outputs_enabled()
@@ -165,7 +161,7 @@ class Gemma3SmallModel(ModelFile):
         )
 
     def release(self) -> None:
-        with self._lock:
+        with self._loaded_model.busy():
             if self._model is None and self._tokenizer is None:
                 return
             self._model = None
