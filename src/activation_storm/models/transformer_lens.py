@@ -9,7 +9,7 @@ from transformer_lens import HookedTransformer
 from transformer_lens.loading_from_pretrained import get_official_model_name
 
 from ..activations import Activations
-from ..analysis import build_layer_analysis
+from ..metrics import compute_metrics as run_metrics
 from ..capture import (
     STAGE_SPECS,
     encode_signed_field,
@@ -181,7 +181,7 @@ class TransformerLensModel(ModelFile):
             )
 
     def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
-        return build_layer_analysis(activations)
+        return run_metrics(activations)
 
     def _logits_by_layer(
         self,

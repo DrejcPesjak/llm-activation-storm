@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .cross_inspect import CrossInspectStore
 from .logger import LoggerConfig, RunLogger
+from .metrics import needs_attention, needs_logits
 from .models.find import build_registry
 
 
@@ -50,7 +51,13 @@ class ActivationStormApp:
         prompt = payload.get("prompt", "")
         include_special_tokens = bool(payload.get("include_special_tokens", False))
 
-        activations = model.run(prompt, include_attention=True)
+        # Work out what the registered metrics actually need before running, so
+        # nothing is captured that nobody is going to look at.
+        activations = model.run(
+            prompt,
+            include_attention=needs_attention(),
+            include_logits=needs_logits(),
+        )
         try:
             layer_analysis = model.compute_metrics(activations)
             result = activations.flow_result(layer_analysis)

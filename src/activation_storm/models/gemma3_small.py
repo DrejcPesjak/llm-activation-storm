@@ -14,7 +14,7 @@ import torch
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
 from ..activations import Activations
-from ..analysis import build_layer_analysis
+from ..metrics import compute_metrics as run_metrics
 from ..capture import (
     STAGE_SPECS,
     build_flow_steps,
@@ -163,7 +163,7 @@ class Gemma3SmallModel(ModelFile):
             )
 
     def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
-        return build_layer_analysis(activations)
+        return run_metrics(activations)
 
     def _logits_by_layer(
         self,
