@@ -85,6 +85,24 @@ class CrossInspectRunRecord:
     sort_timestamp: datetime
 
 
+def legacy_name(model_id: str) -> str:
+    """Map a model id written by an older version onto today's prefixed name.
+
+    Log files written before model names got a `tl:` / `custom:` prefix store the
+    bare id, e.g. `gpt2-small` or `google/gemma-3-4b-it`. Without this the same
+    model would look like two different ones, and old runs could not be compared
+    against new ones.
+
+    Kept here rather than imported from `models/` on purpose: this file must stay
+    free of torch so the compare page can work without loading anything.
+    """
+    if ":" in model_id:
+        return model_id
+    if model_id == "google/gemma-3-4b-it":
+        return "custom:gemma-3-4b-it"
+    return f"tl:{model_id}"
+
+
 def _prompt_preview(prompt: str, limit: int = 96) -> str:
     compact = " ".join(prompt.split())
     if len(compact) <= limit:
@@ -352,7 +370,7 @@ class CrossInspectStore:
             run_id=f"{log_path.name}:{line_number}",
             timestamp=timestamp,
             log_file=log_path.name,
-            model_id=str(model["id"]),
+            model_id=legacy_name(str(model["id"])),
             model_label=str(model["label"]),
             prompt_mode=str(model.get("prompt_mode", "base")),
             layer_count=layer_count,

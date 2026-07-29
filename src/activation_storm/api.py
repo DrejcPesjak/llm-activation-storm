@@ -9,9 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .adapters import build_registry
 from .cross_inspect import CrossInspectStore
 from .logger import LoggerConfig, RunLogger
+from .models.find import build_registry
 
 
 class ActivationStormApp:

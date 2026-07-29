@@ -1,12 +1,20 @@
+"""Gemma 3 4B with the vision part stripped out.
+
+TransformerLens can load Gemma 3 perfectly well. This file exists because it drops
+the vision tower on load, which is what makes the model small enough to run on a
+single consumer GPU alongside everything else.
+"""
+
 from __future__ import annotations
 
 import gc
 import threading
+from collections.abc import Callable
 
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-from .analysis_metrics import (
+from ..analysis_metrics import (
     compute_activation_kurtosis,
     compute_attention_entropy_metrics,
     compute_logit_shift_rms,
@@ -14,14 +22,14 @@ from .analysis_metrics import (
     compute_tensor_variance,
     compute_top_energy_share,
 )
-from .adapters import DEFAULT_PROMPTS, ModelAdapter, ModelResidencyManager
-from .capture import (
+from ..capture import (
     STAGE_SPECS,
     build_flow_steps,
     build_stage_hooks,
     top_logit_tokens,
 )
-from .types import (
+from ..loaded_model import LoadedModel
+from ..types import (
     ActivationMetrics,
     AttentionMetrics,
     ContributionMetrics,
@@ -31,18 +39,26 @@ from .types import (
     LogitToken,
     ModelInfo,
 )
+from .base import DEFAULT_PROMPTS, ModelFile
 
 
 TL_STAGE_SEQUENCE = [stage_id for stage_id, _stage_label in STAGE_SPECS]
 
 
-class Gemma3Adapter(ModelAdapter):
+def build_model_files() -> list[tuple[str, Callable[[LoadedModel, str], ModelFile]]]:
+    return [
+        (Gemma3SmallModel.model_id, lambda loaded, name: Gemma3SmallModel(loaded, name)),
+    ]
+
+
+class Gemma3SmallModel(ModelFile):
     model_id = "google/gemma-3-4b-it"
     label = "Gemma 3 4B IT"
 
-    def __init__(self, residency: ModelResidencyManager) -> None:
+    def __init__(self, loaded_model: LoadedModel, name: str) -> None:
         self._lock = threading.Lock()
-        self._residency = residency
+        self._loaded_model = loaded_model
+        self.name = name
         self._model = None
         self._tokenizer = None
         self._analysis_attention_enabled = False
@@ -50,7 +66,7 @@ class Gemma3Adapter(ModelAdapter):
         text_config = config.text_config
         self._max_length = getattr(text_config, "max_position_embeddings", None)
         self._model_info = ModelInfo(
-            id=self.model_id,
+            id=self.name,
             label=self.label,
             layer_count=int(text_config.num_hidden_layers),
             layer_width=int(text_config.hidden_size),
@@ -58,13 +74,12 @@ class Gemma3Adapter(ModelAdapter):
             prompt_mode="chat",
             default_prompt=DEFAULT_PROMPTS["chat"],
         )
-        residency.register(self.model_id, self.release)
 
     def model_info(self) -> ModelInfo:
         return self._model_info
 
     def architecture_text(self) -> str:
-        self._residency.activate(self.model_id)
+        self._loaded_model.activate(self.name)
         with self._lock:
             self._ensure_loaded()
             return str(self._model)
@@ -79,7 +94,7 @@ class Gemma3Adapter(ModelAdapter):
         if not clean_prompt:
             raise ValueError("Prompt must not be empty.")
 
-        self._residency.activate(self.model_id)
+        self._loaded_model.activate(self.name)
         with self._lock:
             self._ensure_loaded()
             if include_layer_analysis:

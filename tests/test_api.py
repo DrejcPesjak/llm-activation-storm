@@ -28,7 +28,7 @@ class FakeAdapter:
 
     def model_info(self) -> ModelInfo:
         return ModelInfo(
-            id='fake',
+            id='tl:fake',
             label='Fake',
             layer_count=2,
             layer_width=4,
@@ -116,14 +116,14 @@ class ApiTests(unittest.TestCase):
         (static_dir / 'index.html').write_text('<h1>ok</h1>', encoding='utf-8')
         self.fake_adapter = FakeAdapter()
         self.log_dir = Path(self.tempdir.name) / 'logs'
-        self.app = ActivationStormApp(static_dir=static_dir, registry={'fake': self.fake_adapter}, log_dir=self.log_dir)
+        self.app = ActivationStormApp(static_dir=static_dir, registry={'tl:fake': self.fake_adapter}, log_dir=self.log_dir)
 
     def tearDown(self):
         self.tempdir.cleanup()
 
     def test_models_payload(self):
         payload = self.app.models_payload()
-        self.assertEqual(payload['default_model'], 'fake')
+        self.assertEqual(payload['default_model'], 'tl:fake')
         self.assertEqual(payload['models'][0]['stage_sequence'][0], 'embeddings')
 
     def test_analyze_validates_model(self):
@@ -131,7 +131,7 @@ class ApiTests(unittest.TestCase):
             self.app.analyze({'model_id': 'missing', 'prompt': 'hello'})
 
     def test_analyze_returns_serializable_payload(self):
-        payload = self.app.analyze({'model_id': 'fake', 'prompt': 'hello'})
+        payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
         self.assertEqual(payload['tokens'], ['hello'])
         self.assertEqual(payload['steps'][0]['stage_id'], 'embeddings')
         self.assertEqual(payload['steps'][1]['stage_id'], 'attn_out')
@@ -143,7 +143,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(list((Path(self.tempdir.name) / 'logs').glob('*')), [])
 
     def test_layer_analysis_payload_returns_analysis_only(self):
-        payload = self.app.layer_analysis_payload({'model_id': 'fake', 'prompt': 'hello'})
+        payload = self.app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
         self.assertEqual(payload['target_token'], 'hello')
         self.assertEqual(payload['layer_analysis'][0]['top_tokens'][0]['token'], 'world')
         self.assertEqual(payload['layer_analysis'][1]['layer_index'], 1)
@@ -153,9 +153,9 @@ class ApiTests(unittest.TestCase):
     def test_layer_analysis_payload_logs_metrics_record(self):
         log_dir = Path(self.tempdir.name) / 'logs'
         logger = RunLogger(LoggerConfig(log_dir=log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'fake': self.fake_adapter}, logger=logger)
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger)
 
-        payload = app.layer_analysis_payload({'model_id': 'fake', 'prompt': 'hello', 'include_special_tokens': True})
+        payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello', 'include_special_tokens': True})
 
         self.assertEqual(payload['target_token'], 'hello')
         files = list(log_dir.glob('metrics_2026-03-30_12-00.jsonl'))
@@ -164,7 +164,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         record = json.loads(lines[0])
         self.assertEqual(record['log_type'], 'metrics')
-        self.assertEqual(record['model']['id'], 'fake')
+        self.assertEqual(record['model']['id'], 'tl:fake')
         self.assertEqual(record['request']['prompt'], 'hello')
         self.assertTrue(record['request']['include_special_tokens'])
         self.assertEqual(record['context']['tokens'], ['hello'])
@@ -173,22 +173,22 @@ class ApiTests(unittest.TestCase):
     def test_analyze_does_not_log_metrics_record(self):
         log_dir = Path(self.tempdir.name) / 'logs'
         logger = RunLogger(LoggerConfig(log_dir=log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'fake': self.fake_adapter}, logger=logger)
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger)
 
-        app.analyze({'model_id': 'fake', 'prompt': 'hello'})
+        app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         self.assertEqual(list(log_dir.glob('*.jsonl')), [])
 
     def test_logging_failure_does_not_break_layer_analysis(self):
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'fake': self.fake_adapter}, logger=BrokenLogger())
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=BrokenLogger())
 
-        payload = app.layer_analysis_payload({'model_id': 'fake', 'prompt': 'hello'})
+        payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         self.assertEqual(payload['target_token'], 'hello')
 
     def test_architecture_payload_returns_model_printout(self):
-        payload = self.app.architecture_payload('fake')
-        self.assertEqual(payload['model']['id'], 'fake')
+        payload = self.app.architecture_payload('tl:fake')
+        self.assertEqual(payload['model']['id'], 'tl:fake')
         self.assertIn('FakeModel', payload['architecture'])
 
     def test_architecture_payload_validates_model(self):
@@ -197,20 +197,20 @@ class ApiTests(unittest.TestCase):
 
     def test_cross_inspect_runs_payload_reads_logged_metrics(self):
         logger = RunLogger(LoggerConfig(log_dir=self.log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'fake': self.fake_adapter}, logger=logger, log_dir=self.log_dir)
-        app.layer_analysis_payload({'model_id': 'fake', 'prompt': 'hello'})
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger, log_dir=self.log_dir)
+        app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         payload = app.cross_inspect_runs_payload()
 
         self.assertEqual(len(payload['runs']), 1)
-        self.assertEqual(payload['runs'][0]['model_id'], 'fake')
+        self.assertEqual(payload['runs'][0]['model_id'], 'tl:fake')
         self.assertEqual(payload['runs'][0]['prompt_preview'], 'hello')
 
     def test_cross_inspect_analyze_payload_aggregates_selection(self):
         logger = RunLogger(LoggerConfig(log_dir=self.log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'fake': self.fake_adapter}, logger=logger, log_dir=self.log_dir)
-        app.layer_analysis_payload({'model_id': 'fake', 'prompt': 'hello'})
-        app.layer_analysis_payload({'model_id': 'fake', 'prompt': 'world'})
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger, log_dir=self.log_dir)
+        app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
+        app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'world'})
 
         result = app.cross_inspect_analyze_payload({
             'mode': 'aggregate_selected',
