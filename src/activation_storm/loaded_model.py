@@ -40,6 +40,19 @@ class LoadedModel:
         with self._lock:
             yield
 
+    def unload_all(self) -> None:
+        """Free whatever is in memory. Doing this with nothing loaded is fine."""
+        with self._lock:
+            previous_name = self._active_name
+            if previous_name is None:
+                return
+            # Forget it first, so a callback that asks what is active gets an
+            # honest answer even if it fails part way through.
+            self._active_name = None
+            unload_callback = self._unload_callbacks.get(previous_name)
+            if unload_callback is not None:
+                unload_callback()
+
     @property
     def active_name(self) -> str | None:
         with self._lock:

@@ -61,6 +61,14 @@ class ModelFile:
         """Describe the model. Must not load any weights."""
         raise NotImplementedError
 
+    def load(self) -> None:
+        """Put the weights in memory, unloading whatever else was there.
+
+        Slow on purpose and only ever done when asked. Nothing calls this when a
+        page opens or a menu changes.
+        """
+        raise NotImplementedError
+
     def architecture_text(self) -> str:
         """The `print(model)` text. Loads the model if it is not already loaded."""
         raise NotImplementedError

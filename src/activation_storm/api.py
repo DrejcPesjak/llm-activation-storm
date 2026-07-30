@@ -10,8 +10,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .cross_inspect import CrossInspectStore
+from . import running
 from .metrics import needs_attention, needs_logits, to_layer_analysis
-from .models.find import build_registry
 from .saving import save_run
 
 
@@ -24,7 +24,9 @@ class ActivationStormApp:
         log_dir: Path | None = None,
     ) -> None:
         self.static_dir = static_dir
-        self.registry = registry if registry is not None else build_registry()
+        # The pages and the library share one model list and one loaded model,
+        # so a model loaded from a notebook is the one the page sees too.
+        self.registry = registry if registry is not None else running.models()
         self.save_runs = save_runs
         self.log_dir = log_dir or Path("logs")
         self.cross_inspect_store = CrossInspectStore(self.log_dir)

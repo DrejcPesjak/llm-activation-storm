@@ -69,6 +69,10 @@ class Gemma3SmallModel(ModelFile):
     def model_info(self) -> ModelInfo:
         return self._model_info
 
+    def load(self) -> None:
+        with self._loaded_model.use(self.name):
+            self._ensure_loaded()
+
     def architecture_text(self) -> str:
         with self._loaded_model.use(self.name):
             self._ensure_loaded()
