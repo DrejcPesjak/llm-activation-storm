@@ -188,10 +188,24 @@ h1 {
   align-self: start;
 }
 
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.model-actions .compact-button {
+  width: auto;
+  padding: 5px 9px;
+  font-size: 0.72rem;
+  font-weight: 500;
+}
+
 .architecture-trigger {
   width: fit-content;
   padding: 0;
-  margin-top: 4px;
+  margin-left: 2px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -249,6 +263,46 @@ textarea {
 
 .architecture-dialog::backdrop {
   background: rgba(3, 7, 12, 0.72);
+}
+
+.busy-overlay {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(3, 7, 12, 0.56);
+  backdrop-filter: blur(7px);
+}
+
+.busy-overlay[hidden] {
+  display: none;
+}
+
+.busy-overlay-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 220px;
+  padding: 16px 20px;
+  border: 1px solid rgba(174, 193, 214, 0.12);
+  border-radius: 12px;
+  color: var(--text-strong);
+  background: rgba(8, 13, 19, 0.94);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.46);
+}
+
+.busy-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(168, 217, 239, 0.2);
+  border-top-color: #a8d9ef;
+  border-radius: 50%;
+  animation: busy-spin 800ms linear infinite;
+}
+
+@keyframes busy-spin {
+  to { transform: rotate(360deg); }
 }
 
 .architecture-dialog-inner {

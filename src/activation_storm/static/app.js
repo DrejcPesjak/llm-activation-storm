@@ -9,11 +9,15 @@ const state = {
   timer: null,
   lastPromptWasDefault: true,
   analysisRequestToken: 0,
+  loadedModel: null,
+  phase: "empty",
 };
 
 const elements = {
   modelSelect: document.getElementById("model-select"),
   promptInput: document.getElementById("prompt-input"),
+  loadButton: document.getElementById("load-button"),
+  unloadButton: document.getElementById("unload-button"),
   analyzeButton: document.getElementById("analyze-button"),
   playButton: document.getElementById("play-button"),
   architectureButton: document.getElementById("architecture-button"),
@@ -47,6 +51,8 @@ const elements = {
   architectureTitle: document.getElementById("architecture-title"),
   architectureContent: document.getElementById("architecture-content"),
   architectureClose: document.getElementById("architecture-close"),
+  busyOverlay: document.getElementById("busy-overlay"),
+  busyMessage: document.getElementById("busy-message"),
 };
 
 const POSITIVE = [94, 234, 212];
@@ -102,6 +108,32 @@ async function fetchJson(url, options = {}) {
 function setStatus(label, className) {
   elements.statusPill.textContent = label;
   elements.statusPill.className = `pill ${className}`;
+}
+
+function setAppState(phase, message = "") {
+  state.phase = phase;
+  const busy = phase === "loading" || phase === "running";
+  const hasSelection = Boolean(elements.modelSelect.value);
+  elements.modelSelect.disabled = busy;
+  elements.promptInput.disabled = busy;
+  elements.loadButton.disabled = busy || !hasSelection;
+  elements.unloadButton.disabled = busy || !state.loadedModel;
+  elements.analyzeButton.disabled = busy || !hasSelection;
+  elements.architectureButton.disabled = busy || !state.loadedModel;
+  elements.busyOverlay.hidden = !busy;
+  if (busy) {
+    elements.busyMessage.textContent = message;
+  }
+
+  if (phase === "empty") {
+    setStatus("Idle", "idle");
+  } else if (phase === "ready") {
+    setStatus("Ready", "ready");
+  } else if (phase === "loading") {
+    setStatus("Loading", "busy");
+  } else if (phase === "running") {
+    setStatus("Analyzing", "busy");
+  }
 }
 
 function stopPlayback() {
@@ -717,7 +749,8 @@ function defaultPromptForModel(model) {
 
 function updateSelectedModelUi({ resetPrompt = false } = {}) {
   const active = state.models.find((model) => model.id === elements.modelSelect.value) || null;
-  elements.modelMeta.textContent = describeModel(active);
+  const loadedNote = active?.id === state.loadedModel ? " • loaded" : " • not loaded";
+  elements.modelMeta.textContent = `${describeModel(active)}${active ? loadedNote : ""}`;
 
   if (!active) {
     return;
@@ -727,6 +760,24 @@ function updateSelectedModelUi({ resetPrompt = false } = {}) {
     elements.promptInput.value = defaultPromptForModel(active);
     state.lastPromptWasDefault = true;
   }
+}
+
+function clearResults() {
+  stopPlayback();
+  state.analysisRequestToken += 1;
+  state.payload = null;
+  state.layers = [];
+  state.allTextures = [];
+  state.visibleTextures = [];
+  state.visibleIndex = 0;
+  elements.tokenStrip.innerHTML = "";
+  elements.analysisNote.textContent = "";
+  elements.stepLabel.textContent = "Step: —";
+  elements.stepCounter.textContent = "0 / 0";
+  elements.stepSlider.disabled = true;
+  elements.playButton.disabled = true;
+  renderAnalysisPanels();
+  resizeCanvas();
 }
 
 function setVisibleStep(index) {
@@ -761,12 +812,10 @@ function togglePlayback() {
 
 
 async function showArchitecture() {
-  const modelId = elements.modelSelect.value;
-  if (!modelId) {
+  if (!state.loadedModel) {
     return;
   }
 
-  elements.architectureButton.disabled = true;
   elements.architectureTitle.textContent = "Loading architecture…";
   elements.architectureContent.textContent = "Loading…";
   if (typeof elements.architectureDialog.showModal === "function") {
@@ -778,14 +827,12 @@ async function showArchitecture() {
   }
 
   try {
-    const payload = await fetchJson(`/api/architecture?model_id=${encodeURIComponent(modelId)}`);
+    const payload = await fetchJson("/api/architecture");
     elements.architectureTitle.textContent = payload.model.label;
     elements.architectureContent.textContent = payload.architecture;
   } catch (error) {
     elements.architectureTitle.textContent = "Architecture";
     elements.architectureContent.textContent = error.message;
-  } finally {
-    elements.architectureButton.disabled = false;
   }
 }
 
@@ -1010,23 +1057,66 @@ async function loadModels() {
     option.textContent = model.label;
     elements.modelSelect.appendChild(option);
   });
-  elements.modelSelect.value = payload.default_model;
+  state.loadedModel = payload.loaded;
+  elements.modelSelect.value = payload.loaded || payload.models[0]?.id || "";
   updateSelectedModelUi({ resetPrompt: true });
+  setAppState(state.loadedModel ? "ready" : "empty");
+}
+
+async function loadSelectedModel() {
+  const name = elements.modelSelect.value;
+  if (!name) {
+    throw new Error("Select a model first.");
+  }
+
+  setAppState("loading", "Loading model…");
+  try {
+    const payload = await fetchJson("/api/model/load", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    state.loadedModel = payload.model.id;
+    updateSelectedModelUi();
+    setAppState("ready");
+    return payload.model;
+  } catch (error) {
+    state.loadedModel = null;
+    updateSelectedModelUi();
+    setAppState("empty");
+    setStatus("Error", "busy");
+    throw error;
+  }
+}
+
+async function unloadModel() {
+  setAppState("loading", "Unloading model…");
+  try {
+    await fetchJson("/api/model/unload", { method: "POST" });
+    state.loadedModel = null;
+    updateSelectedModelUi();
+    setAppState("empty");
+  } catch (error) {
+    setAppState(state.loadedModel ? "ready" : "empty");
+    setStatus("Error", "busy");
+    elements.modelMeta.textContent = error.message;
+  }
 }
 
 async function analyzePrompt() {
   stopPlayback();
-  setStatus("Analyzing", "busy");
-  elements.analyzeButton.disabled = true;
   const requestToken = state.analysisRequestToken + 1;
   state.analysisRequestToken = requestToken;
 
   try {
+    if (state.loadedModel !== elements.modelSelect.value) {
+      await loadSelectedModel();
+    }
+    setAppState("running", "Running prompt…");
     const payload = await fetchJson("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model_id: elements.modelSelect.value,
         prompt: elements.promptInput.value,
       }),
     });
@@ -1045,11 +1135,12 @@ async function analyzePrompt() {
       : `${visibleCount} visible prompt tokens shown out of ${payload.tokens.length} total tokens across ${payload.steps.length} stage steps.`;
     resizeCanvas();
     updateVisibleSteps();
-    setStatus("Ready", "ready");
+    setAppState("ready");
   } catch (error) {
     if (requestToken !== state.analysisRequestToken) {
       return;
     }
+    setAppState(state.loadedModel ? "ready" : "empty");
     setStatus("Error", "busy");
     elements.stepLabel.textContent = `Step: ${error.message}`;
     elements.stepCounter.textContent = "0 / 0";
@@ -1060,11 +1151,17 @@ async function analyzePrompt() {
     state.visibleTextures = [];
     renderAnalysisPanels();
     render();
-  } finally {
-    elements.analyzeButton.disabled = false;
   }
 }
 
+elements.loadButton.addEventListener("click", async () => {
+  try {
+    await loadSelectedModel();
+  } catch (error) {
+    elements.modelMeta.textContent = error.message;
+  }
+});
+elements.unloadButton.addEventListener("click", unloadModel);
 elements.analyzeButton.addEventListener("click", analyzePrompt);
 elements.playButton.addEventListener("click", togglePlayback);
 elements.architectureButton.addEventListener("click", showArchitecture);
@@ -1101,16 +1198,18 @@ elements.promptInput.addEventListener("input", () => {
   state.lastPromptWasDefault = elements.promptInput.value === defaultPromptForModel(active);
 });
 elements.modelSelect.addEventListener("change", () => {
+  clearResults();
   updateSelectedModelUi({ resetPrompt: true });
+  setAppState(state.loadedModel ? "ready" : "empty");
 });
 
 loadModels()
   .then(() => {
-    setStatus("Idle", "idle");
     renderAnalysisPanels();
     resizeCanvas();
   })
   .catch((error) => {
+    setAppState("empty");
     setStatus("Error", "busy");
     elements.modelMeta.textContent = error.message;
     renderAnalysisPanels();

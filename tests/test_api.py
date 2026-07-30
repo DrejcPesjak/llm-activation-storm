@@ -8,12 +8,12 @@ from pathlib import Path
 
 import torch
 
+from activation_storm import running
 from activation_storm.activations import Activations
 from activation_storm.api import ActivationStormApp, build_flow_steps
+from activation_storm.loaded_model import LoadedModel
 from activation_storm.types import (
-    LayerNumbers,
     ModelInfo,
-    RunMetrics,
     TopToken,
 )
 
@@ -30,16 +30,27 @@ FULL_STAGE_SEQUENCE = [
 class FakeAdapter:
     """Stands in for a model file. Records what each run was asked to capture."""
 
-    def __init__(self):
+    def __init__(self, loaded_model, name='tl:fake'):
+        self.loaded_model = loaded_model
+        self.name = name
+        self.in_memory = False
         self.include_attention_calls: list[bool] = []
         self.include_logits_calls: list[bool] = []
 
+    def load(self):
+        with self.loaded_model.use(self.name):
+            self.in_memory = True
+
+    def release(self):
+        self.in_memory = False
+
     def architecture_text(self) -> str:
-        return "FakeModel(\n  (layers): FakeStack()\n)"
+        with self.loaded_model.use(self.name):
+            return "FakeModel(\n  (layers): FakeStack()\n)"
 
     def model_info(self) -> ModelInfo:
         return ModelInfo(
-            id='tl:fake',
+            id=self.name,
             label='Fake',
             layer_count=2,
             layer_width=4,
@@ -57,86 +68,59 @@ class FakeAdapter:
     ) -> Activations:
         if not prompt.strip():
             raise ValueError('Prompt must not be empty.')
-        self.include_attention_calls.append(include_attention)
-        self.include_logits_calls.append(include_logits)
-        return Activations(
-            model=self.model_info(),
-            prompt=prompt,
-            rendered_prompt=prompt,
-            tokens=['hello'],
-            token_ids=[42],
-            prompt_token_mask=[True],
-            positions=[0],
-            target_position=1,
-            target_token='hello',
-            target_token_id=42,
-            stages={
-                -1: {'embeddings': torch.tensor([[-1.0, 0.0, 1.0, 0.5]])},
-                0: {
-                    'attn_out': torch.ones(1, 4),
-                    'resid_after_attn': torch.ones(1, 4) * 2,
-                    'mlp_out': torch.ones(1, 4) * 3,
-                    'resid_after_mlp': torch.ones(1, 4) * 4,
-                },
-                1: {
-                    'attn_out': torch.ones(1, 4) * 5,
-                    'resid_after_attn': torch.ones(1, 4) * 6,
-                    'mlp_out': torch.ones(1, 4) * 7,
-                    'resid_after_mlp': torch.ones(1, 4) * 8,
-                },
-            },
-            attentions={} if include_attention else None,
-        )
-
-    def compute_metrics(self, activations: Activations) -> RunMetrics:
-        layers = []
-        if activations.has_attention():
-            layers = [
-                LayerNumbers(
-                    layer=0,
-                    metrics={
-                        'layer_variance': 1.5,
-                        'kurtosis': 2.5,
-                        'top_energy_share': 0.33,
-                        'participation_ratio': 1.2,
-                        'mean_entropy': 0.75,
-                        'sink_mass': 0.2,
-                        'sink_head_ratio': 0.5,
-                        'logit_shift_rms': 1.1,
+        with self.loaded_model.use(self.name):
+            self.in_memory = True
+            self.include_attention_calls.append(include_attention)
+            self.include_logits_calls.append(include_logits)
+            return Activations(
+                model=self.model_info(),
+                prompt=prompt,
+                rendered_prompt=prompt,
+                tokens=['hello'],
+                token_ids=[42],
+                prompt_token_mask=[True],
+                positions=[0],
+                target_position=0,
+                target_token='hello',
+                target_token_id=42,
+                stages={
+                    -1: {'embeddings': torch.tensor([[-1.0, 0.0, 1.0, 0.5]])},
+                    0: {
+                        'attn_out': torch.ones(1, 4),
+                        'resid_after_attn': torch.ones(1, 4) * 2,
+                        'mlp_out': torch.ones(1, 4) * 3,
+                        'resid_after_mlp': torch.tensor([[1.0, 2.0, 3.0, 4.0]]),
                     },
-                    top_tokens=[
-                        TopToken(token_id=1, token='world', logit=3.5),
-                        TopToken(token_id=2, token='there', logit=2.25),
-                    ],
-                ),
-                LayerNumbers(
-                    layer=1,
-                    metrics={
-                        'layer_variance': 1.9,
-                        'kurtosis': 2.9,
-                        'top_energy_share': 0.4,
-                        'participation_ratio': 1.4,
-                        'mean_entropy': 0.55,
-                        'sink_mass': 0.15,
-                        'sink_head_ratio': 0.25,
-                        'logit_shift_rms': 0.8,
+                    1: {
+                        'attn_out': torch.ones(1, 4) * 5,
+                        'resid_after_attn': torch.ones(1, 4) * 6,
+                        'mlp_out': torch.ones(1, 4) * 7,
+                        'resid_after_mlp': torch.tensor([[2.0, 4.0, 6.0, 8.0]]),
                     },
-                    top_tokens=[
-                        TopToken(token_id=3, token='again', logit=1.75),
-                    ],
+                },
+                attentions=(
+                    {0: torch.ones(1, 1, 1), 1: torch.ones(1, 1, 1)}
+                    if include_attention
+                    else None
                 ),
-            ]
-        return RunMetrics(
-            model=self.model_info(),
-            prompt=activations.prompt,
-            rendered_prompt=activations.rendered_prompt,
-            tokens=activations.tokens,
-            prompt_token_mask=activations.prompt_token_mask,
-            target_position=activations.target_position,
-            target_token=activations.target_token,
-            target_token_id=activations.target_token_id,
-            layers=layers,
-        )
+                layer_logits=(
+                    {
+                        -1: torch.tensor([0.0, 1.0, 2.0]),
+                        0: torch.tensor([0.5, 1.5, 2.5]),
+                        1: torch.tensor([1.0, 2.0, 3.0]),
+                    }
+                    if include_logits
+                    else None
+                ),
+                layer_top_tokens=(
+                    {
+                        0: [TopToken(token_id=1, token='world', logit=3.5)],
+                        1: [TopToken(token_id=2, token='again', logit=2.5)],
+                    }
+                    if include_logits
+                    else None
+                ),
+            )
 
 
 class ApiTests(unittest.TestCase):
@@ -146,40 +130,65 @@ class ApiTests(unittest.TestCase):
         self.static_dir.mkdir()
         static_dir = self.static_dir
         (static_dir / 'index.html').write_text('<h1>ok</h1>', encoding='utf-8')
-        self.fake_adapter = FakeAdapter()
+        self.original_models = running._MODELS
+        self.original_loaded = running._LOADED_MODEL
+        self.loaded_model = LoadedModel()
+        self.fake_adapter = FakeAdapter(self.loaded_model)
+        self.loaded_model.register('tl:fake', self.fake_adapter.release)
+        running._MODELS = {'tl:fake': self.fake_adapter}
+        running._LOADED_MODEL = self.loaded_model
         self.log_dir = Path(self.tempdir.name) / 'logs'
-        self.app = ActivationStormApp(static_dir=static_dir, registry={'tl:fake': self.fake_adapter}, log_dir=self.log_dir)
+        self.app = ActivationStormApp(static_dir=static_dir, log_dir=self.log_dir)
 
     def tearDown(self):
+        running._MODELS = self.original_models
+        running._LOADED_MODEL = self.original_loaded
         self.tempdir.cleanup()
 
     def test_models_payload(self):
         payload = self.app.models_payload()
-        self.assertEqual(payload['default_model'], 'tl:fake')
+        self.assertIsNone(payload['loaded'])
         self.assertEqual(payload['models'][0]['stage_sequence'][0], 'embeddings')
 
-    def test_analyze_validates_model(self):
+    def test_load_and_unload_are_explicit(self):
+        payload = self.app.load_model_payload({'name': 'tl:fake'})
+        self.assertEqual(payload['status'], 'ready')
+        self.assertEqual(self.app.models_payload()['loaded'], 'tl:fake')
+        self.assertTrue(self.fake_adapter.in_memory)
+
+        payload = self.app.unload_model_payload()
+        self.assertEqual(payload, {'status': 'empty'})
+        self.assertIsNone(self.app.models_payload()['loaded'])
+        self.assertFalse(self.fake_adapter.in_memory)
+
+    def test_load_validates_the_name(self):
         with self.assertRaises(ValueError):
-            self.app.analyze({'model_id': 'missing', 'prompt': 'hello'})
+            self.app.load_model_payload({'name': 'missing'})
+
+    def test_analyze_requires_a_loaded_model(self):
+        with self.assertRaises(ValueError):
+            self.app.analyze({'prompt': 'hello'})
 
     def test_analyze_returns_serializable_payload(self):
-        payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        self.app.load_model_payload({'name': 'tl:fake'})
+        payload = self.app.analyze({'prompt': 'hello'})
         self.assertEqual(payload['tokens'], ['hello'])
         self.assertEqual(payload['prompt_token_mask'], [True])
         self.assertEqual(payload['steps'][0]['stage'], 'embeddings')
         self.assertEqual(payload['steps'][1]['stage'], 'attn_out')
         self.assertEqual(payload['steps'][0]['rows'], 1)
-        self.assertEqual(payload['target_position'], 1)
+        self.assertEqual(payload['target_position'], 0)
         self.assertEqual(payload['target_token'], 'hello')
         self.assertEqual(payload['layers'][0]['top_tokens'][0]['token'], 'world')
         self.assertEqual(payload['layers'][1]['layer'], 1)
-        self.assertEqual(payload['layers'][0]['metrics']['kurtosis'], 2.5)
+        self.assertIn('kurtosis', payload['layers'][0]['metrics'])
         self.assertEqual(self.fake_adapter.include_attention_calls[-1], True)
         self.assertEqual(self.fake_adapter.include_logits_calls[-1], True)
         self.assertEqual(list((Path(self.tempdir.name) / 'logs').glob('*')), [])
 
     def test_one_analyze_is_one_forward_pass(self):
-        self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        self.app.load_model_payload({'name': 'tl:fake'})
+        self.app.analyze({'prompt': 'hello'})
 
         self.assertEqual(len(self.fake_adapter.include_attention_calls), 1)
         self.assertEqual(len(self.fake_adapter.include_logits_calls), 1)
@@ -187,7 +196,8 @@ class ApiTests(unittest.TestCase):
     def test_metric_catalog_matches_the_registry_display_hints(self):
         from activation_storm.metrics import list_metrics
 
-        payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        self.app.load_model_payload({'name': 'tl:fake'})
+        payload = self.app.analyze({'prompt': 'hello'})
         catalog_metrics = [
             metric
             for group in payload['metric_catalog']
@@ -221,7 +231,8 @@ class ApiTests(unittest.TestCase):
             def browser_metric(residual):
                 return 0.5
 
-            payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+            self.app.load_model_payload({'name': 'tl:fake'})
+            payload = self.app.analyze({'prompt': 'hello'})
             item = next(
                 item
                 for group in payload['metric_catalog']
@@ -233,9 +244,10 @@ class ApiTests(unittest.TestCase):
             _REGISTRY.pop('browser_metric', None)
 
     def test_analyze_saves_the_run_when_logging_is_enabled(self):
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
+        app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
 
-        payload = app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        app.load_model_payload({'name': 'tl:fake'})
+        payload = app.analyze({'prompt': 'hello'})
 
         self.assertEqual(payload['target_token'], 'hello')
         files = list(self.log_dir.glob('metrics_*.jsonl'))
@@ -250,34 +262,36 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(record['prompt']['text'], 'hello')
         self.assertEqual(record['prompt']['tokens'], ['hello'])
         self.assertEqual(record['layers'][0]['layer'], 0)
-        self.assertEqual(record['layers'][0]['metrics']['kurtosis'], 2.5)
+        self.assertIn('kurtosis', record['layers'][0]['metrics'])
 
     def test_saving_failure_does_not_break_analysis(self):
         """A log the app cannot write must not take the answer away."""
         app = ActivationStormApp(
             static_dir=self.static_dir,
-            registry={'tl:fake': self.fake_adapter},
             save_runs=True,
             # a file where the folder should be, so writing cannot work
             log_dir=self.static_dir / 'index.html',
         )
 
-        payload = app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        app.load_model_payload({'name': 'tl:fake'})
+        payload = app.analyze({'prompt': 'hello'})
 
         self.assertEqual(payload['target_token'], 'hello')
 
     def test_architecture_payload_returns_model_printout(self):
-        payload = self.app.architecture_payload('tl:fake')
+        self.app.load_model_payload({'name': 'tl:fake'})
+        payload = self.app.architecture_payload()
         self.assertEqual(payload['model']['id'], 'tl:fake')
         self.assertIn('FakeModel', payload['architecture'])
 
-    def test_architecture_payload_validates_model(self):
+    def test_architecture_requires_a_loaded_model(self):
         with self.assertRaises(ValueError):
-            self.app.architecture_payload('missing')
+            self.app.architecture_payload()
 
     def test_cross_inspect_runs_payload_reads_logged_metrics(self):
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
-        app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
+        app.load_model_payload({'name': 'tl:fake'})
+        app.analyze({'prompt': 'hello'})
 
         payload = app.cross_inspect_runs_payload()
 
@@ -288,9 +302,10 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(payload['runs'][0]['batch_id'])
 
     def test_cross_inspect_analyze_payload_aggregates_selection(self):
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
-        app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
-        app.analyze({'model_id': 'tl:fake', 'prompt': 'world'})
+        app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
+        app.load_model_payload({'name': 'tl:fake'})
+        app.analyze({'prompt': 'hello'})
+        app.analyze({'prompt': 'world'})
 
         # Runs now carry a generated id, so ask the page which runs it can see
         # rather than guessing a file name and line number.

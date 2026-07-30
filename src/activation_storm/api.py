@@ -8,13 +8,19 @@ import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 import torch
 
 from .cross_inspect import CrossInspectStore
 from . import running
-from .metrics import GROUP_LABELS, list_metrics, needs_attention, needs_logits
+from .metrics import (
+    GROUP_LABELS,
+    compute_metrics,
+    list_metrics,
+    needs_attention,
+    needs_logits,
+)
 from .saving import save_run
 from .types import FlowStep
 
@@ -91,34 +97,42 @@ class ActivationStormApp:
     def __init__(
         self,
         static_dir: Path,
-        registry: dict | None = None,
         save_runs: bool = False,
         log_dir: Path | None = None,
     ) -> None:
         self.static_dir = static_dir
-        # The pages and the library share one model list and one loaded model,
-        # so a model loaded from a notebook is the one the page sees too.
-        self.registry = registry if registry is not None else running.models()
         self.save_runs = save_runs
         self.log_dir = log_dir or Path("logs")
         self.cross_inspect_store = CrossInspectStore(self.log_dir)
 
     def models_payload(self) -> dict:
-        models = [adapter.model_info().to_dict() for adapter in self.registry.values()]
-        default_model = models[0]["id"] if models else None
-        return {"models": models, "default_model": default_model}
+        current = running.current_model()
+        return {
+            "models": [model.to_dict() for model in running.list_models()],
+            "loaded": current.id if current is not None else None,
+        }
+
+    def load_model_payload(self, payload: dict) -> dict:
+        name = payload.get("name")
+        if not name:
+            raise ValueError("name is required.")
+        model = running.load_model(name)
+        return {"status": "ready", "model": model.to_dict()}
+
+    def unload_model_payload(self) -> dict:
+        running.unload_model()
+        return {"status": "empty"}
 
     def analyze(self, payload: dict) -> dict:
         """Run once, then make every number and picture the page needs."""
-        model = self._model_for(payload)
         prompt = payload.get("prompt", "")
-        activations = model.run(
+        activations = running.run_prompt(
             prompt,
             include_attention=needs_attention(),
             include_logits=needs_logits(),
         )
         try:
-            run_metrics = model.compute_metrics(activations)
+            run_metrics = compute_metrics(activations)
             steps = build_flow_steps(activations)
             self._save_run(run_metrics)
             return {
@@ -134,23 +148,13 @@ class ActivationStormApp:
         finally:
             activations.release()
 
-    def _model_for(self, payload: dict):
-        model_id = payload.get("model_id")
-        if not model_id:
-            raise ValueError("model_id is required.")
-        if model_id not in self.registry:
-            raise ValueError(f"Unknown model_id: {model_id}")
-        return self.registry[model_id]
-
-    def architecture_payload(self, model_id: str) -> dict:
-        if not model_id:
-            raise ValueError("model_id is required.")
-        if model_id not in self.registry:
-            raise ValueError(f"Unknown model_id: {model_id}")
-        adapter = self.registry[model_id]
+    def architecture_payload(self) -> dict:
+        model = running.current_model()
+        if model is None:
+            raise ValueError("No model is loaded. Load a model first.")
         return {
-            "model": adapter.model_info().to_dict(),
-            "architecture": adapter.architecture_text(),
+            "model": model.to_dict(),
+            "architecture": running.model_architecture(),
         }
 
     def cross_inspect_runs_payload(self) -> dict:
@@ -192,8 +196,7 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/architecture":
             try:
-                model_id = parse_qs(parsed.query).get("model_id", [""])[0]
-                self._send_json(HTTPStatus.OK, self.app.architecture_payload(model_id))
+                self._send_json(HTTPStatus.OK, self.app.architecture_payload())
             except ValueError as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception as exc:  # pragma: no cover
@@ -211,7 +214,12 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in {"/api/analyze", "/api/cross-inspect/analyze"}:
+        if path not in {
+            "/api/analyze",
+            "/api/model/load",
+            "/api/model/unload",
+            "/api/cross-inspect/analyze",
+        }:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -221,6 +229,10 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
             payload = json.loads(raw or b"{}")
             if path == "/api/analyze":
                 result = self.app.analyze(payload)
+            elif path == "/api/model/load":
+                result = self.app.load_model_payload(payload)
+            elif path == "/api/model/unload":
+                result = self.app.unload_model_payload()
             elif path == "/api/cross-inspect/analyze":
                 result = self.app.cross_inspect_analyze_payload(payload)
             self._send_json(HTTPStatus.OK, result)
