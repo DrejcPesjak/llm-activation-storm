@@ -11,7 +11,7 @@ import gc
 from collections.abc import Callable
 
 import torch
-from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from ..activations import Activations
 from ..metrics import compute_metrics as run_metrics
@@ -45,6 +45,8 @@ def build_model_files() -> list[tuple[str, Callable[[LoadedModel, str], ModelFil
 class Gemma3SmallModel(ModelFile):
     model_id = "google/gemma-3-4b-it"
     label = "Gemma 3 4B IT"
+    layer_count = 34
+    layer_width = 2560
 
     def __init__(self, loaded_model: LoadedModel, name: str) -> None:
         self._loaded_model = loaded_model
@@ -52,14 +54,12 @@ class Gemma3SmallModel(ModelFile):
         self._model = None
         self._tokenizer = None
         self._analysis_attention_enabled = False
-        config = AutoConfig.from_pretrained(self.model_id)
-        text_config = config.text_config
-        self._max_length = getattr(text_config, "max_position_embeddings", None)
+        self._max_length = None
         self._model_info = ModelInfo(
             id=self.name,
             label=self.label,
-            layer_count=int(text_config.num_hidden_layers),
-            layer_width=int(text_config.hidden_size),
+            layer_count=self.layer_count,
+            layer_width=self.layer_width,
             stage_sequence=TL_STAGE_SEQUENCE,
             prompt_mode="chat",
             default_prompt=DEFAULT_PROMPTS["chat"],

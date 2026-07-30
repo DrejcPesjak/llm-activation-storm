@@ -33,6 +33,34 @@ class LoadedModelTests(unittest.TestCase):
 
         self.assertEqual(unloads, [])
 
+    def test_a_failed_first_load_cleans_up_and_leaves_the_slot_empty(self):
+        loaded_model = LoadedModel()
+        resident = {"A"}
+        loaded_model.register("A", lambda: resident.discard("A"))
+
+        with self.assertRaisesRegex(RuntimeError, "load failed"):
+            with loaded_model.use("A"):
+                raise RuntimeError("load failed")
+
+        self.assertEqual(resident, set())
+        self.assertIsNone(loaded_model.active_name)
+
+    def test_a_failed_replacement_does_not_claim_the_evicted_models_slot(self):
+        loaded_model = LoadedModel()
+        resident = {"A"}
+        loaded_model.register("A", lambda: resident.discard("A"))
+        loaded_model.register("B", lambda: resident.discard("B"))
+        with loaded_model.use("A"):
+            pass
+
+        with self.assertRaisesRegex(RuntimeError, "load failed"):
+            with loaded_model.use("B"):
+                resident.add("B")
+                raise RuntimeError("load failed")
+
+        self.assertEqual(resident, set())
+        self.assertIsNone(loaded_model.active_name)
+
     def test_a_model_cannot_be_unloaded_while_it_is_still_loading(self):
         """Two requests arriving together must not leave both models in memory.
 

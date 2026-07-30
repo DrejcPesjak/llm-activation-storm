@@ -72,23 +72,36 @@ def save_run(
         activations_file=None,
     )
 
-    if activations is not None:
-        # Write the tensors first, so a log line never points at a file that is
-        # not there.
-        relative = _activations_path(run_id, batch_id)
-        _write_activations(
-            activations,
-            folder / relative,
-            save_attention=save_attention,
-        )
-        record["activations_file"] = str(relative)
+    activations_path: Path | None = None
+    try:
+        if activations is not None:
+            # Write the tensors first, so a log line never points at a file that
+            # is not there.
+            relative = _activations_path(run_id, batch_id)
+            activations_path = folder / relative
+            _write_activations(
+                activations,
+                activations_path,
+                save_attention=save_attention,
+            )
+            record["activations_file"] = str(relative)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(record, ensure_ascii=True)
-    with _WRITE_LOCK:
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(line)
-            handle.write("\n")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record, ensure_ascii=True)
+        with _WRITE_LOCK:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+                handle.write("\n")
+    except Exception:
+        # A raw tensor file without its log record is unreachable from the app
+        # and can be very large. Best-effort cleanup preserves the original
+        # saving error.
+        if activations_path is not None:
+            try:
+                activations_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        raise
     return path
 
 

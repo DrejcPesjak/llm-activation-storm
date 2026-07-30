@@ -5,12 +5,16 @@ import importlib
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from transformers import AutoConfig
 from transformer_lens.loading_from_pretrained import get_official_model_name
 
+from activation_storm.loaded_model import LoadedModel
 from activation_storm.saving import legacy_name
 from activation_storm.models import find
 from activation_storm.models.find import find_custom_modules, prefixed_name
+from activation_storm.models.gemma3_small import Gemma3SmallModel
 from activation_storm.models.transformer_lens import (
     PARALLEL_TL_STAGE_SEQUENCE,
     TL_MODEL_SPECS,
@@ -88,6 +92,14 @@ class AdapterConfigTests(unittest.TestCase):
         self.assertTrue(qwen_specs["qwen-1.8b"].trust_remote_code)
         self.assertTrue(qwen_specs["qwen-1.8b-chat"].trust_remote_code)
         self.assertTrue(qwen_specs["qwen3-1.7b"].trust_remote_code)
+
+    def test_gemma_dropdown_metadata_needs_no_huggingface_config_read(self):
+        with mock.patch.object(AutoConfig, "from_pretrained") as read_config:
+            model = Gemma3SmallModel(LoadedModel(), "custom:gemma-3-4b-it")
+            info = model.model_info()
+
+        read_config.assert_not_called()
+        self.assertEqual((info.layer_count, info.layer_width), (34, 2560))
 
     def test_pythia_specs_mark_parallel_attention_mlp(self):
         pythia_specs = {spec.model_id: spec for spec in TL_MODEL_SPECS if spec.model_id.startswith("pythia")}

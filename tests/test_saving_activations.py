@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy
 
@@ -164,6 +165,24 @@ class SavingActivationsTests(unittest.TestCase):
         named = [json.loads(line)["activations_file"] for line in lines]
         self.assertEqual(len(set(named)), 2)
         self.assertEqual(len(list((self.log_dir / "activations").iterdir())), 2)
+
+    def test_a_failed_log_append_removes_the_unreferenced_tensor_file(self):
+        with mock.patch(
+            "activation_storm.saving.Path.open",
+            side_effect=OSError("log is not writable"),
+        ):
+            with self.assertRaisesRegex(OSError, "not writable"):
+                save_run(
+                    fake_run(),
+                    log_dir=self.log_dir,
+                    activations=FakeActivations(),
+                )
+
+        activation_dir = self.log_dir / "activations"
+        self.assertEqual(
+            list(activation_dir.iterdir()) if activation_dir.exists() else [],
+            [],
+        )
 
 
 class RealTensorTests(unittest.TestCase):

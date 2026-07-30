@@ -13,6 +13,8 @@ coarse version of the same thing, because they cannot send a tensor over HTTP.
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from .activations import Activations
 from .loaded_model import LoadedModel
@@ -93,6 +95,32 @@ def run_prompt(
         include_attention=include_attention,
         include_logits=include_logits,
     )
+
+
+@contextmanager
+def prompt_session(
+    prompt: str,
+    *,
+    include_attention: bool = True,
+    include_logits: bool = True,
+) -> Iterator[Activations]:
+    """Keep one web run exclusive until its activation tensors are released.
+
+    The public ``run_prompt`` function hands tensor ownership to its caller, so
+    it cannot hold the process-wide model lock beyond the forward pass. The web
+    layer performs more GPU-backed work before release and uses this context to
+    prevent another request from loading a model into the same memory meanwhile.
+    """
+    with _LOADED_MODEL.busy():
+        activations = run_prompt(
+            prompt,
+            include_attention=include_attention,
+            include_logits=include_logits,
+        )
+        try:
+            yield activations
+        finally:
+            activations.release()
 
 
 def _model_file(name: str):

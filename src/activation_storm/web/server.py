@@ -79,9 +79,8 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
     def _serve_static(self, path: str) -> None:
-        requested = "index.html" if path in ("", "/") else path.lstrip("/")
-        target = (self.app.static_dir / requested).resolve()
-        if not str(target).startswith(str(self.app.static_dir.resolve())) or not target.exists():
+        target = static_target(self.app.static_dir, path)
+        if target is None:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -103,6 +102,16 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+def static_target(static_dir: Path, path: str) -> Path | None:
+    """Resolve one page path without allowing a sibling-prefix escape."""
+    requested = "index.html" if path in ("", "/") else path.lstrip("/")
+    root = static_dir.resolve()
+    target = (root / requested).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        return None
+    return target
 
 
 class ActivationStormServer(ThreadingHTTPServer):

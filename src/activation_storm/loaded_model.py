@@ -31,8 +31,24 @@ class LoadedModel:
     def use(self, name: str) -> Iterator[None]:
         """Make `name` the model in memory, and keep it that way for the block."""
         with self._lock:
+            switched = self._active_name != name
             self._evict_other(name)
-            yield
+            try:
+                yield
+            except BaseException:
+                # A failed first load must not leave a name claiming the slot.
+                # The previous model has already been evicted, so the honest
+                # state is empty. Its callback also cleans up partially loaded
+                # weights or tokenizers.
+                if switched:
+                    self._active_name = None
+                    unload_callback = self._unload_callbacks.get(name)
+                    if unload_callback is not None:
+                        try:
+                            unload_callback()
+                        except Exception:
+                            pass
+                raise
 
     @contextmanager
     def busy(self) -> Iterator[None]:

@@ -125,12 +125,11 @@ class ActivationStormApp:
         save_activations = save_requested and bool(
             payload.get("save_activations", False)
         )
-        activations = running.run_prompt(
+        with running.prompt_session(
             prompt,
             include_attention=needs_attention() or save_activations,
             include_logits=needs_logits(),
-        )
-        try:
+        ) as activations:
             run_metrics = compute_metrics(activations)
             steps = build_flow_steps(activations)
             saved_to = self._save_run(
@@ -150,8 +149,6 @@ class ActivationStormApp:
                 "metric_catalog": metric_catalog(),
                 "saved_to": saved_to,
             }
-        finally:
-            activations.release()
 
     def architecture_payload(self) -> dict:
         model = running.current_model()

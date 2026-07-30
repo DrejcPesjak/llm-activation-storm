@@ -4,9 +4,12 @@ import base64
 import io
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
+from http import HTTPStatus
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import torch
@@ -15,6 +18,7 @@ from activation_storm import running
 from activation_storm.activations import Activations
 from activation_storm.loaded_model import LoadedModel
 from activation_storm.web.routes import ActivationStormApp, build_flow_steps
+from activation_storm.web.server import ActivationStormHandler, static_target
 from activation_storm.types import (
     ModelInfo,
     TopToken,
@@ -197,6 +201,52 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(self.fake_adapter.include_attention_calls), 1)
         self.assertEqual(len(self.fake_adapter.include_logits_calls), 1)
 
+    def test_analyze_holds_the_model_slot_until_the_tensors_are_released(self):
+        self.app.load_model_payload({'name': 'tl:fake'})
+        builder_entered = threading.Event()
+        allow_builder_to_finish = threading.Event()
+        unload_finished = threading.Event()
+        errors = []
+
+        def blocking_builder(activations):
+            builder_entered.set()
+            if not allow_builder_to_finish.wait(timeout=2):
+                raise AssertionError("test did not release the picture builder")
+            return build_flow_steps(activations)
+
+        def analyze():
+            try:
+                self.app.analyze({'prompt': 'hello'})
+            except Exception as exc:
+                errors.append(exc)
+
+        def unload():
+            self.app.unload_model_payload()
+            unload_finished.set()
+
+        with mock.patch(
+            'activation_storm.web.routes.build_flow_steps',
+            side_effect=blocking_builder,
+        ):
+            analysis_thread = threading.Thread(target=analyze)
+            analysis_thread.start()
+            self.assertTrue(builder_entered.wait(timeout=2))
+
+            unload_thread = threading.Thread(target=unload)
+            unload_thread.start()
+            self.assertFalse(
+                unload_finished.wait(timeout=0.1),
+                "unload entered while the first request still held activations",
+            )
+            allow_builder_to_finish.set()
+            analysis_thread.join(timeout=2)
+            unload_thread.join(timeout=2)
+
+        self.assertEqual(errors, [])
+        self.assertTrue(unload_finished.is_set())
+        self.assertFalse(analysis_thread.is_alive())
+        self.assertFalse(unload_thread.is_alive())
+
     def test_metric_catalog_matches_the_registry_display_hints(self):
         from activation_storm.metrics import list_metrics
 
@@ -377,6 +427,51 @@ class ApiTests(unittest.TestCase):
         self.assertIn('layer_variance', result['group_a']['metric_trends'])
         self.assertIn('metric_catalog', result)
 
+    def handler(self, path, payload=None):
+        handler = ActivationStormHandler.__new__(ActivationStormHandler)
+        handler.server = SimpleNamespace(app=self.app)
+        handler.path = path
+        encoded = json.dumps(payload or {}).encode('utf-8')
+        handler.headers = {'Content-Length': str(len(encoded))}
+        handler.rfile = io.BytesIO(encoded)
+        handler._send_json = mock.Mock()
+        return handler
+
+    def test_http_analyze_and_architecture_return_400_without_a_model(self):
+        analyze = self.handler('/api/analyze', {'prompt': 'hello'})
+        analyze.do_POST()
+        self.assertEqual(analyze._send_json.call_args.args[0], HTTPStatus.BAD_REQUEST)
+
+        architecture = self.handler('/api/architecture')
+        architecture.do_GET()
+        self.assertEqual(
+            architecture._send_json.call_args.args[0],
+            HTTPStatus.BAD_REQUEST,
+        )
+
+    def test_http_load_and_unload_routes_dispatch(self):
+        load = self.handler('/api/model/load', {'name': 'tl:fake'})
+        load.do_POST()
+        status, payload = load._send_json.call_args.args
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(payload['status'], 'ready')
+        self.assertEqual(self.app.models_payload()['loaded'], 'tl:fake')
+
+        unload = self.handler('/api/model/unload')
+        unload.do_POST()
+        status, payload = unload._send_json.call_args.args
+        self.assertEqual((status, payload), (HTTPStatus.OK, {'status': 'empty'}))
+        self.assertIsNone(self.app.models_payload()['loaded'])
+
+    def test_removed_layer_analysis_route_returns_404(self):
+        handler = self.handler('/api/layer-analysis', {'prompt': 'hello'})
+        handler.do_POST()
+
+        self.assertEqual(
+            handler._send_json.call_args.args,
+            (HTTPStatus.NOT_FOUND, {'error': 'Not found'}),
+        )
+
 
 class PictureBuilderTests(unittest.TestCase):
     def activations(self, stage_sequence):
@@ -444,6 +539,38 @@ class PictureBuilderTests(unittest.TestCase):
 
 
 class ServerSafetyTests(unittest.TestCase):
+    def test_static_paths_cannot_escape_to_a_sibling_with_the_same_prefix(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            parent = Path(tempdir)
+            pages = parent / 'pages'
+            sibling = parent / 'pages_backup'
+            pages.mkdir()
+            sibling.mkdir()
+            (pages / 'index.html').write_text('home', encoding='utf-8')
+            (sibling / 'secret.txt').write_text('secret', encoding='utf-8')
+
+            self.assertEqual(static_target(pages, '/'), pages / 'index.html')
+            self.assertIsNone(
+                static_target(pages, '/../pages_backup/secret.txt')
+            )
+
+    def test_all_browser_assets_exist_and_are_declared_as_package_data(self):
+        root = Path(__file__).parents[1]
+        pages = root / 'src' / 'activation_storm' / 'web' / 'pages'
+        expected = {
+            'app.js',
+            'cross_inspect.html',
+            'cross_inspect.js',
+            'index.html',
+            'styles.css',
+        }
+        self.assertEqual({path.name for path in pages.iterdir()}, expected)
+        project_config = (root / 'pyproject.toml').read_text(encoding='utf-8')
+        self.assertIn(
+            'activation_storm = ["web/pages/*"]',
+            project_config,
+        )
+
     def test_non_loopback_binding_prints_a_warning(self):
         from activation_storm.web import server
 
