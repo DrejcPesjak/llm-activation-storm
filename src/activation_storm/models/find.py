@@ -27,14 +27,14 @@ def prefixed_name(source: str, model_id: str) -> str:
     return f"{source}:{short_id}" if source == "custom" else f"{source}:{model_id}"
 
 
-def find_custom_modules() -> tuple[list[str], list[tuple[str, str]]]:
+def find_custom_modules():
     """Import every `custom_*.py` in this folder.
 
-    Returns the module names that loaded, and `(name, error)` for the ones that
-    did not. A broken custom file never stops the others from working, and never
+    Returns the modules that loaded, and `(name, error)` for the ones that did
+    not. A broken custom file never stops the others from working, and never
     stops the app from starting.
     """
-    loaded: list[str] = []
+    loaded = []
     failed: list[tuple[str, str]] = []
 
     package_path = sys.modules[__package__].__path__
@@ -45,11 +45,19 @@ def find_custom_modules() -> tuple[list[str], list[tuple[str, str]]]:
 
     for module_name in module_names:
         try:
-            importlib.import_module(f"{__package__}.{module_name}")
+            module = importlib.import_module(f"{__package__}.{module_name}")
         except Exception as exc:  # a broken custom file must not break the rest
             failed.append((module_name, f"{type(exc).__name__}: {exc}"))
             continue
-        loaded.append(module_name)
+        if not hasattr(module, "build_model_files"):
+            failed.append(
+                (
+                    module_name,
+                    "no build_model_files() function, so there is nothing to add",
+                )
+            )
+            continue
+        loaded.append((module_name, module))
 
     return loaded, failed
 
@@ -62,14 +70,20 @@ def build_registry(loaded_model: LoadedModel | None = None) -> dict[str, ModelFi
     from .gemma3_small import build_model_files as build_gemma_files
     from .transformer_lens import build_model_files as build_tl_files
 
-    for source, build in (("tl", build_tl_files), ("custom", build_gemma_files)):
+    builders = [("tl", build_tl_files), ("custom", build_gemma_files)]
+
+    # Anything dropped into this folder joins the list the same way the built-in
+    # files do, which is what makes "add a model by adding one file" true.
+    loaded, failed = find_custom_modules()
+    for module_name, error in failed:
+        print(f"Skipped custom model file {module_name}.py: {error}")
+    for module_name, module in loaded:
+        builders.append(("custom", module.build_model_files))
+
+    for source, build in builders:
         for model_id, make_file in build():
             name = prefixed_name(source, model_id)
             _add(registry, name, make_file(loaded_model, name), loaded_model)
-
-    _loaded_modules, failed = find_custom_modules()
-    for module_name, error in failed:
-        print(f"Skipped custom model file {module_name}.py: {error}")
 
     return registry
 

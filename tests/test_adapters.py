@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import contextlib
+import importlib
+import sys
 import unittest
 from pathlib import Path
 
@@ -14,6 +17,52 @@ from activation_storm.models.transformer_lens import (
     TL_STAGE_SEQUENCE,
     TransformerLensModel,
 )
+
+
+WORKING_CUSTOM_FILE = '''
+"""What someone adding their own model would write."""
+
+from ..types import ModelInfo
+from .base import ModelFile
+
+
+class MyFinetune(ModelFile):
+    model_id = "my-finetune"
+    label = "My Finetune"
+
+    def __init__(self, loaded_model, name):
+        self.name = name
+
+    def model_info(self):
+        return ModelInfo(
+            id=self.name,
+            label=self.label,
+            layer_count=4,
+            layer_width=16,
+            stage_sequence=["embeddings", "resid_after_mlp"],
+        )
+
+    def release(self):
+        pass
+
+
+def build_model_files():
+    return [(MyFinetune.model_id, lambda loaded, name: MyFinetune(loaded, name))]
+'''
+
+
+@contextlib.contextmanager
+def temporary_custom_file(source: str, module_name: str = "custom_for_test"):
+    """Drop a file into models/ for the length of one test, then take it away."""
+    path = Path(find.__file__).parent / f"{module_name}.py"
+    path.write_text(source)
+    full_name = f"activation_storm.models.{module_name}"
+    try:
+        importlib.invalidate_caches()
+        yield path
+    finally:
+        path.unlink()
+        sys.modules.pop(full_name, None)
 
 
 class AdapterConfigTests(unittest.TestCase):
@@ -99,6 +148,28 @@ class CustomModelDiscoveryTests(unittest.TestCase):
         module_name, error = failed[0]
         self.assertEqual(module_name, "custom_broken_for_test")
         self.assertIn("deliberately broken", error)
+
+    def test_a_dropped_in_model_file_shows_up_in_the_model_list(self):
+        """Adding a model means adding one file. Nothing else."""
+        with temporary_custom_file(WORKING_CUSTOM_FILE):
+            loaded, failed = find_custom_modules()
+            self.assertEqual(failed, [])
+            self.assertEqual([name for name, _module in loaded], ["custom_for_test"])
+
+            registry = find.build_registry()
+
+        self.assertIn("custom:my-finetune", registry)
+        self.assertEqual(registry["custom:my-finetune"].model_info().label, "My Finetune")
+        # and it did not disturb the built-in ones
+        self.assertIn("tl:gpt2-small", registry)
+
+    def test_a_file_with_nothing_to_add_is_reported_rather_than_ignored(self):
+        with temporary_custom_file("VALUE = 1\n"):
+            loaded, failed = find_custom_modules()
+
+        self.assertEqual(loaded, [])
+        self.assertEqual(len(failed), 1)
+        self.assertIn("build_model_files", failed[0][1])
 
 
 class LegacyNameTests(unittest.TestCase):
