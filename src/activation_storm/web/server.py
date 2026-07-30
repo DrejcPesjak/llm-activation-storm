@@ -8,7 +8,7 @@ import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .routes import ActivationStormApp
 
@@ -21,15 +21,23 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
         return self.server.app
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/api/health":
             self._send_json(HTTPStatus.OK, {"status": "ok"})
             return
         if path == "/api/models":
             self._send_json(HTTPStatus.OK, self.app.models_payload())
             return
-        if path == "/api/cross-inspect/runs":
-            self._send_json(HTTPStatus.OK, self.app.cross_inspect_runs_payload())
+        if path == "/api/runs":
+            try:
+                directory = parse_qs(parsed.query).get("dir", [None])[0]
+                self._send_json(
+                    HTTPStatus.OK,
+                    self.app.runs_payload(directory),
+                )
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
         if path == "/api/architecture":
             try:
@@ -41,7 +49,10 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
             return
         if path in {"/cross-inspect", "/cross-inspect/"}:
-            self._serve_static("/cross_inspect.html")
+            self._redirect("/compare")
+            return
+        if path in {"/compare", "/compare/"}:
+            self._serve_static("/compare.html")
             return
         if path == "/favicon.ico":
             self.send_response(HTTPStatus.NO_CONTENT)
@@ -55,7 +66,7 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
             "/api/analyze",
             "/api/model/load",
             "/api/model/unload",
-            "/api/cross-inspect/analyze",
+            "/api/compare",
         }:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
@@ -71,7 +82,7 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
             elif path == "/api/model/unload":
                 result = self.app.unload_model_payload()
             else:
-                result = self.app.cross_inspect_analyze_payload(payload)
+                result = self.app.compare_payload(payload)
             self._send_json(HTTPStatus.OK, result)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -92,6 +103,12 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.end_headers()
         self.wfile.write(content)
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(HTTPStatus.PERMANENT_REDIRECT)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def log_message(self, format, *args):  # noqa: A003
         return

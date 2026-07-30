@@ -93,16 +93,19 @@ torch — the same call the compare page uses.
 Raw activations are written as `.npz` in float16 and are large: roughly 13 MB
 per prompt for a 3B model on a short prompt, so it is never the default.
 
-## Cross-Inspect
+## Compare Runs
 
-![Cross-Inspect screenshot](img/screenshot_cross-inspect_2026-04-07.png)
+![Compare Runs screenshot](img/screenshot_cross-inspect_2026-04-07.png)
 
-Activation Storm also includes a second dashboard, `Cross-Inspect`, for working off previously logged prompt runs instead of a live forward pass.
+Activation Storm also includes a second dashboard for working from previously
+logged prompt runs instead of a live forward pass.
 
 It lets you:
+- inspect another flat log folder without restarting the server
 - reload logged runs without refreshing the page
-- sort and filter runs by model, layer count, prompt mode, and recency
+- sort and filter runs by model, layer count, prompt, prompt mode, batch, and recency
 - aggregate multiple runs from one model
-- compare two runs or two averaged groups on a relative-depth axis
+- compare two runs or two averaged groups on a relative-depth axis, including
+  the B − A difference
 
-Open it at `http://127.0.0.1:8000/cross-inspect` while the local server is running.
+Open it at `http://127.0.0.1:8000/compare` while the local server is running.

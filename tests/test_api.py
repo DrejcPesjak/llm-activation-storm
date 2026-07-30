@@ -398,20 +398,21 @@ class ApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.architecture_payload()
 
-    def test_cross_inspect_runs_payload_reads_logged_metrics(self):
+    def test_runs_payload_reads_logged_metrics(self):
         app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
         app.load_model_payload({'name': 'tl:fake'})
         app.analyze({'prompt': 'hello', 'save': True})
 
-        payload = app.cross_inspect_runs_payload()
+        payload = app.runs_payload()
 
+        self.assertEqual(payload['dir'], str(self.log_dir))
         self.assertEqual(len(payload['runs']), 1)
         self.assertEqual(payload['runs'][0]['model_id'], 'tl:fake')
         self.assertEqual(payload['runs'][0]['prompt_preview'], 'hello')
         self.assertEqual(payload['runs'][0]['source'], 'gui')
         self.assertIsNone(payload['runs'][0]['batch_id'])
 
-    def test_cross_inspect_analyze_payload_aggregates_selection(self):
+    def test_compare_payload_averages_selection(self):
         app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
         app.load_model_payload({'name': 'tl:fake'})
         app.analyze({'prompt': 'hello', 'save': True})
@@ -419,11 +420,11 @@ class ApiTests(unittest.TestCase):
 
         # Runs now carry a generated id, so ask the page which runs it can see
         # rather than guessing a file name and line number.
-        run_ids = [run['run_id'] for run in app.cross_inspect_runs_payload()['runs']]
+        run_ids = [run['run_id'] for run in app.runs_payload()['runs']]
         self.assertEqual(len(run_ids), 2)
 
-        result = app.cross_inspect_analyze_payload({
-            'mode': 'aggregate_selected',
+        result = app.compare_payload({
+            'mode': 'average',
             'run_ids': run_ids,
         })
 
@@ -439,6 +440,7 @@ class ApiTests(unittest.TestCase):
         handler.headers = {'Content-Length': str(len(encoded))}
         handler.rfile = io.BytesIO(encoded)
         handler._send_json = mock.Mock()
+        handler._redirect = mock.Mock()
         return handler
 
     def test_http_analyze_and_architecture_return_400_without_a_model(self):
@@ -475,6 +477,24 @@ class ApiTests(unittest.TestCase):
             handler._send_json.call_args.args,
             (HTTPStatus.NOT_FOUND, {'error': 'Not found'}),
         )
+
+    def test_compare_routes_dispatch_and_old_page_redirects(self):
+        runs = self.handler(f'/api/runs?dir={self.log_dir}')
+        runs.do_GET()
+        status, payload = runs._send_json.call_args.args
+        self.assertEqual(status, HTTPStatus.OK)
+        self.assertEqual(payload['dir'], str(self.log_dir))
+
+        compare = self.handler('/api/compare', {'mode': 'average', 'run_ids': []})
+        compare.do_POST()
+        self.assertEqual(
+            compare._send_json.call_args.args[0],
+            HTTPStatus.BAD_REQUEST,
+        )
+
+        redirect = self.handler('/cross-inspect')
+        redirect.do_GET()
+        redirect._redirect.assert_called_once_with('/compare')
 
 
 class PictureBuilderTests(unittest.TestCase):
@@ -578,8 +598,8 @@ class ServerSafetyTests(unittest.TestCase):
         pages = root / 'src' / 'activation_storm' / 'web' / 'pages'
         expected = {
             'app.js',
-            'cross_inspect.html',
-            'cross_inspect.js',
+            'compare.html',
+            'compare.js',
             'index.html',
             'styles.css',
         }

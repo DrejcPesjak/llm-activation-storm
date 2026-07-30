@@ -1199,6 +1199,20 @@ button[disabled] {
   word-break: break-word;
 }
 
+.run-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.run-card-tag {
+  padding: 2px 6px;
+  border: 1px solid rgba(174, 193, 214, 0.08);
+  border-radius: 999px;
+  color: var(--muted-soft);
+  font-size: 0.7rem;
+}
+
 .group-toggle-row {
   display: flex;
   gap: 8px;
@@ -1259,6 +1273,12 @@ button[disabled] {
 .cross-delta-section {
   display: grid;
   gap: 12px;
+}
+
+.cross-zero-line {
+  stroke: rgba(254, 240, 138, 0.46);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
 }
 
 .cross-metric-section {

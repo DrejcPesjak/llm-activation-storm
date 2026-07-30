@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from .. import running
-from ..cross_inspect import CrossInspectStore
+from ..comparing import CompareStore
 from ..metrics import (
     GROUP_LABELS,
     compute_metrics,
@@ -68,8 +68,10 @@ def build_flow_steps(activations) -> list[FlowStep]:
     return steps
 
 
-def metric_catalog() -> list[dict]:
+def metric_catalog(metric_names: tuple[str, ...] | None = None) -> list[dict]:
     """Everything the run page needs to display every registered metric."""
+    requested = set(metric_names) if metric_names is not None else None
+    known_names = set()
     catalog = []
     for group, label in GROUP_LABELS.items():
         metrics = [
@@ -82,8 +84,27 @@ def metric_catalog() -> list[dict]:
             }
             for info in list_metrics()
             if info.group == group
+            and (requested is None or info.name in requested)
         ]
-        catalog.append({"group": group, "label": label, "metrics": metrics})
+        known_names.update(metric["name"] for metric in metrics)
+        if metrics or requested is None:
+            catalog.append({"group": group, "label": label, "metrics": metrics})
+    if requested is not None:
+        unknown = [
+            {
+                "name": name,
+                "label": name.replace("_", " ").title(),
+                "unit": "",
+                "decimals": 2,
+                "description": "Saved metric not registered in this process.",
+            }
+            for name in metric_names
+            if name not in known_names
+        ]
+        if unknown:
+            catalog.append(
+                {"group": "other", "label": "Other Metrics", "metrics": unknown}
+            )
     return catalog
 
 
@@ -97,7 +118,6 @@ class ActivationStormApp:
         self.static_dir = static_dir
         self.save_runs = save_runs
         self.log_dir = log_dir or Path("logs")
-        self.cross_inspect_store = CrossInspectStore(self.log_dir)
 
     def models_payload(self) -> dict:
         current = running.current_model()
@@ -159,13 +179,31 @@ class ActivationStormApp:
             "architecture": running.model_architecture(),
         }
 
-    def cross_inspect_runs_payload(self) -> dict:
+    def runs_payload(self, directory: str | None = None) -> dict:
+        folder = self._log_folder(directory)
         return {
-            "runs": [summary.to_dict() for summary in self.cross_inspect_store.list_runs()],
+            "dir": str(folder),
+            "runs": [
+                summary.to_dict()
+                for summary in CompareStore(folder).list_runs()
+            ],
         }
 
-    def cross_inspect_analyze_payload(self, payload: dict) -> dict:
-        return self.cross_inspect_store.analyze(payload)
+    def compare_payload(self, payload: dict) -> dict:
+        folder = self._log_folder(payload.get("dir"))
+        comparison = CompareStore(folder).compare(payload)
+        result = comparison.to_dict()
+        result["metric_catalog"] = metric_catalog(comparison.metric_names)
+        return result
+
+    def _log_folder(self, directory) -> Path:
+        if directory is None or not str(directory).strip():
+            folder = self.log_dir
+        else:
+            folder = Path(str(directory)).expanduser()
+        if folder.exists() and not folder.is_dir():
+            raise ValueError(f"Log path is not a directory: {folder}")
+        return folder
 
     def _save_run(
         self,

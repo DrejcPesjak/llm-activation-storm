@@ -55,6 +55,7 @@ class PublicNamesTests(unittest.TestCase):
                 "analyze",
                 "save_run",
                 "read_runs",
+                "compare_runs",
                 "Activations",
                 "ModelInfo",
                 "RunMetrics",
@@ -62,6 +63,7 @@ class PublicNamesTests(unittest.TestCase):
                 "TopToken",
                 "SavedRun",
                 "MetricInfo",
+                "Comparison",
             },
         )
 
@@ -79,7 +81,7 @@ class ImportWeightTests(unittest.TestCase):
         self.assertFalse(imports_torch("activation_storm.saving"))
 
     def test_the_compare_page_does_not_need_torch(self):
-        self.assertFalse(imports_torch("activation_storm.cross_inspect"))
+        self.assertFalse(imports_torch("activation_storm.comparing"))
 
     def test_importing_the_package_does_not_load_torch(self):
         """Naming a model must not cost two minutes and a GPU."""

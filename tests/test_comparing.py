@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
 
-from activation_storm.cross_inspect import CrossInspectStore
+from activation_storm.comparing import CompareStore, compare_runs
+from activation_storm.saving import read_runs
 
 
 def make_record(
@@ -120,26 +122,12 @@ def make_version_2_record(
     }
 
 
-class MetricListTests(unittest.TestCase):
-    def test_the_compare_page_lists_the_same_metrics_that_get_measured(self):
-        """Two hand-written lists that must not drift apart.
-
-        The compare page cannot import the registry, because the registry pulls
-        in torch and the compare half has to work without it. So the lists are
-        separate and this test is what keeps them equal.
-        """
-        from activation_storm.cross_inspect import METRIC_KEYS
-        from activation_storm.metrics import metric_names
-
-        self.assertEqual(list(METRIC_KEYS), metric_names())
-
-
-class CrossInspectTests(unittest.TestCase):
+class ComparingTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
         self.log_dir = Path(self.tempdir.name) / "logs"
         self.log_dir.mkdir()
-        self.store = CrossInspectStore(self.log_dir)
+        self.store = CompareStore(self.log_dir)
 
     def tearDown(self):
         self.tempdir.cleanup()
@@ -185,7 +173,7 @@ class CrossInspectTests(unittest.TestCase):
         self.assertEqual(runs[0].run_id, "metrics_2026-04-06_10-05.jsonl:1")
         self.assertEqual(runs[1].run_id, "metrics_2026-04-06_10-00.jsonl:1")
 
-    def test_aggregate_selected_returns_mean_and_std(self):
+    def test_average_returns_mean_and_std(self):
         self.write_records(
             "metrics_2026-04-06_10-00.jsonl",
             [
@@ -206,15 +194,15 @@ class CrossInspectTests(unittest.TestCase):
             ],
         )
 
-        result = self.store.analyze(
+        result = self.store.compare(
             {
-                "mode": "aggregate_selected",
+                "mode": "average",
                 "run_ids": [
                     "metrics_2026-04-06_10-00.jsonl:1",
                     "metrics_2026-04-06_10-00.jsonl:2",
                 ],
             }
-        )
+        ).to_dict()
 
         series = result["group_a"]["metric_trends"]["layer_variance"]
         self.assertEqual(result["group_a"]["run_count"], 2)
@@ -253,9 +241,9 @@ class CrossInspectTests(unittest.TestCase):
 
         trends = {}
         for run in runs:
-            result = self.store.analyze(
-                {"mode": "aggregate_selected", "run_ids": [run.run_id]}
-            )
+            result = self.store.compare(
+                {"mode": "average", "run_ids": [run.run_id]}
+            ).to_dict()
             trends[run.run_id] = result["group_a"]["metric_trends"]
 
         first, second = trends.values()
@@ -285,15 +273,15 @@ class CrossInspectTests(unittest.TestCase):
 
         self.write_records("metrics_2026-04-06_10-00.jsonl", [complete, older])
 
-        result = self.store.analyze(
+        result = self.store.compare(
             {
-                "mode": "aggregate_selected",
+                "mode": "average",
                 "run_ids": [
                     "metrics_2026-04-06_10-00.jsonl:1",
                     "metrics_2026-04-06_10-00.jsonl:2",
                 ],
             }
-        )
+        ).to_dict()
 
         # the metric both runs have is averaged across both
         self.assertEqual(result["group_a"]["metric_trends"]["layer_variance"][0]["mean"], 2.0)
@@ -335,7 +323,7 @@ class CrossInspectTests(unittest.TestCase):
         self.assertIsNone(by_id["run_b"].batch_id)
         self.assertEqual(by_id["run_a"].to_dict()["batch_id"], "sweep-1")
 
-    def test_compare_groups_aligns_relative_depth_and_computes_delta(self):
+    def test_two_groups_aligns_relative_depth_and_computes_difference(self):
         self.write_records(
             "metrics_2026-04-06_10-00.jsonl",
             [
@@ -356,20 +344,20 @@ class CrossInspectTests(unittest.TestCase):
             ],
         )
 
-        result = self.store.analyze(
+        result = self.store.compare(
             {
-                "mode": "compare_groups",
+                "mode": "two_groups",
                 "group_a_run_ids": ["metrics_2026-04-06_10-00.jsonl:1"],
                 "group_b_run_ids": ["metrics_2026-04-06_10-00.jsonl:2"],
             }
-        )
+        ).to_dict()
 
-        delta_series = result["delta"]["metric_trends"]["layer_variance"]
-        self.assertEqual(delta_series[0]["mean_delta"], 0.0)
-        self.assertEqual(delta_series[50]["mean_delta"], 0.0)
-        self.assertEqual(delta_series[-1]["mean_delta"], 0.0)
+        difference = result["difference"]["metric_trends"]["layer_variance"]
+        self.assertEqual(difference[0]["mean_delta"], 0.0)
+        self.assertEqual(difference[50]["mean_delta"], 0.0)
+        self.assertEqual(difference[-1]["mean_delta"], 0.0)
 
-    def test_compare_two_runs_requires_same_model(self):
+    def test_two_runs_requires_same_model(self):
         self.write_records(
             "metrics_2026-04-06_10-00.jsonl",
             [
@@ -390,16 +378,59 @@ class CrossInspectTests(unittest.TestCase):
             ],
         )
 
-        with self.assertRaisesRegex(ValueError, "exactly one model"):
-            self.store.analyze(
+        with self.assertRaisesRegex(ValueError, "one model"):
+            self.store.compare(
                 {
-                    "mode": "compare_two_runs",
+                    "mode": "two_runs",
                     "run_ids": [
                         "metrics_2026-04-06_10-00.jsonl:1",
                         "metrics_2026-04-06_10-00.jsonl:2",
                     ],
                 }
             )
+
+    def test_metric_names_come_from_saved_runs(self):
+        record = make_version_2_record(
+            timestamp="2026-04-06T10:00:00",
+            model_name="tl:gpt2-small",
+            model_label="GPT-2 Small",
+            prompt="new metric",
+            values=[1.0, 2.0],
+        )
+        record["layers"][0]["metrics"]["future_metric"] = 8.0
+        record["layers"][1]["metrics"]["future_metric"] = 10.0
+        self.write_records("metrics_2026-04-06_10-00.jsonl", [record])
+
+        comparison = compare_runs(read_runs(self.log_dir), "average")
+
+        self.assertIn("future_metric", comparison.metric_names)
+        self.assertEqual(
+            comparison.group_a.metrics["future_metric"].mean[-1],
+            10.0,
+        )
+
+    def test_missing_metric_is_nan_instead_of_zero(self):
+        record = make_version_2_record(
+            timestamp="2026-04-06T10:00:00",
+            model_name="tl:gpt2-small",
+            model_label="GPT-2 Small",
+            prompt="partial metric",
+            values=[1.0, 2.0],
+        )
+        record["layers"][1]["metrics"]["last_layer_only"] = 4.0
+        self.write_records("metrics_2026-04-06_10-00.jsonl", [record])
+
+        comparison = compare_runs(read_runs(self.log_dir), "average")
+        series = comparison.group_a.metrics["last_layer_only"]
+
+        self.assertTrue(math.isnan(series.mean[0]))
+        self.assertTrue(math.isnan(series.spread[0]))
+        self.assertEqual(series.mean[-1], 4.0)
+        self.assertEqual(series.spread[-1], 0.0)
+
+    def test_compare_runs_rejects_unknown_mode(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported comparison mode"):
+            compare_runs([], "unknown")
 
 
 if __name__ == "__main__":

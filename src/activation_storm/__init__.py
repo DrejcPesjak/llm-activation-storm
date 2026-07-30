@@ -44,6 +44,7 @@ __all__ = [
     # saving and reading
     "save_run",
     "read_runs",
+    "compare_runs",
     # the objects those hand back
     "Activations",
     "ModelInfo",
@@ -52,11 +53,8 @@ __all__ = [
     "TopToken",
     "SavedRun",
     "MetricInfo",
+    "Comparison",
 ]
-
-# compare_runs is missing on purpose. The comparing code still lives in
-# cross_inspect.py and only the compare page calls it. It joins this list when
-# that file is rewritten.
 
 
 _WHERE = {
@@ -73,6 +71,8 @@ _WHERE = {
     "save_run": "saving",
     "read_runs": "saving",
     "SavedRun": "saving",
+    "compare_runs": "comparing",
+    "Comparison": "comparing",
     "Activations": "activations",
     "ModelInfo": "types",
     "RunMetrics": "types",

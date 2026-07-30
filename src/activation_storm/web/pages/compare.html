@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Activation Storm · Cross-Inspect</title>
+    <title>Activation Storm · Compare Runs</title>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=check_box,check_box_outline_blank,delete,filter_alt,refresh,swap_vert" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -11,7 +11,7 @@
     <main class="shell cross-shell">
       <section class="hero cross-hero">
         <div class="hero-main">
-          <h1>Cross-Inspect</h1>
+          <h1>Compare Runs</h1>
           <p class="lede">Compare and aggregate logged prompt runs without loading a live model.</p>
         </div>
         <div class="hero-meta">
@@ -47,7 +47,11 @@
               </div>
             </div>
             <div class="cross-run-list-top">
-              <p class="cross-panel-note">Cross-Inspect reads JSONL metrics logs created by the main dashboard.</p>
+              <label class="field">
+                <span>Log folder</span>
+                <input id="log-dir-input" type="text" value="logs" spellcheck="false" />
+              </label>
+              <p class="cross-panel-note">Compare Runs reads JSONL metrics logs without loading a model.</p>
             </div>
             <div id="run-list" class="run-list"></div>
           </section>
@@ -65,9 +69,9 @@
               <label class="field">
                 <span>Action</span>
                 <select id="mode-select">
-                  <option value="aggregate_selected">Aggregate selected</option>
-                  <option value="compare_two_runs">Compare two runs</option>
-                  <option value="compare_groups">Compare Group A vs Group B</option>
+                  <option value="average">Average selected</option>
+                  <option value="two_runs">Compare two runs</option>
+                  <option value="two_groups">Compare Group A vs Group B</option>
                 </select>
               </label>
               <div class="cross-actions">
@@ -88,7 +92,7 @@
             </div>
             <div id="group-summary" class="cross-group-summary"></div>
             <div id="metric-sections" class="cross-metric-sections"></div>
-            <div id="delta-section" class="cross-delta-section"></div>
+            <div id="difference-section" class="cross-delta-section"></div>
           </section>
         </section>
       </section>
@@ -141,6 +145,17 @@
               <option value="7d">Last week</option>
             </select>
           </label>
+          <label class="field">
+            <span>Prompt contains</span>
+            <input id="prompt-filter-input" type="search" placeholder="Any prompt" />
+          </label>
+          <label class="field">
+            <span>Batch</span>
+            <select id="batch-filter-select">
+              <option value="all">All batches</option>
+              <option value="none">No batch</option>
+            </select>
+          </label>
           <div class="cross-filter-stack">
             <div class="cross-filter-group">
               <span class="cross-filter-label">Model</span>
@@ -159,6 +174,6 @@
       </div>
     </dialog>
 
-    <script src="/cross_inspect.js" defer></script>
+    <script src="/compare.js" defer></script>
   </body>
 </html>
