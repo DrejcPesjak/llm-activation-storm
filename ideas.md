@@ -22,9 +22,9 @@
 - [ ] Multi-token generation
     - Its still just a single matrix of activations (per layer)
 - [ ] Decouple code from dashboard (all actions should be callable from command line / scripts)
-- [ ] Add ipynb support (so it can be run on Google Colab or Kaggle):
-    - [ ] 1 notebook, code api only
-    - [ ] 1 notebook, dashboard spinup (serve_kernel_port_as_iframe, or serve_kernel_port_as_window)
+- [x] Add ipynb support (so it can be run on Google Colab or Kaggle):
+    - [x] notebooks for simple and advanced code API usage
+    - [x] 1 notebook, dashboard spinup (serve_kernel_port_as_iframe, or serve_kernel_port_as_window)
 - [ ] Batch prompts 
     - [ ] load files with multiple prompts (one per line, jsonl, txt, etc)
     - [ ] visualize one or average over multiple prompts

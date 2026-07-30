@@ -103,6 +103,18 @@ comparison.plot("kurtosis")        # requires matplotlib
 Raw activations are written as `.npz` in float16 and are large: roughly 13 MB
 per prompt for a 3B model on a short prompt, so it is never the default.
 
+## Notebooks
+
+The [`notebooks`](notebooks) folder contains three ready-to-run examples:
+
+- [`01_simple_library_usage.ipynb`](notebooks/01_simple_library_usage.ipynb) —
+  the one-call API and the same analysis as five explicit library calls
+- [`02_advanced_library_usage.ipynb`](notebooks/02_advanced_library_usage.ipynb) —
+  tensor inspection, all custom metric input types, saving, reading, and
+  comparing
+- [`03_dashboard_from_notebook.ipynb`](notebooks/03_dashboard_from_notebook.ipynb) —
+  run the dashboard inside a local Jupyter or Google Colab kernel
+
 ## Compare Runs
 
 ![Compare Runs screenshot](img/screenshot_cross-inspect_2026-04-07.png)
