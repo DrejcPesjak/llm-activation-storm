@@ -83,49 +83,27 @@ class RunMetrics:
 
 
 @dataclass(frozen=True)
-class ActivationMetrics:
-    layer_variance: float
-    kurtosis: float
-    top_energy_share: float
-    participation_ratio: float
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
-class AttentionMetrics:
-    mean_entropy: float
-    sink_mass: float
-    sink_head_ratio: float
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
-class ContributionMetrics:
-    logit_shift_rms: float
-
-    def to_dict(self) -> dict:
-        return asdict(self)
-
-
-@dataclass(frozen=True)
 class LayerAnalysis:
+    """One layer's numbers, sorted into the three panels the browser draws.
+
+    Temporary. The measuring code works in flat mappings; this shape only exists
+    because the run page reads `entry[group][name]`, and it goes when that page
+    is rewritten.
+    """
+
     layer_index: int
     top_tokens: list[TopToken]
-    activation_metrics: ActivationMetrics
-    attention_metrics: AttentionMetrics
-    contribution_metrics: ContributionMetrics
+    activation_metrics: dict[str, float]
+    attention_metrics: dict[str, float]
+    contribution_metrics: dict[str, float]
 
     def to_dict(self) -> dict:
         return {
             "layer_index": self.layer_index,
             "top_tokens": [token.to_dict() for token in self.top_tokens],
-            "activation_metrics": self.activation_metrics.to_dict(),
-            "attention_metrics": self.attention_metrics.to_dict(),
-            "contribution_metrics": self.contribution_metrics.to_dict(),
+            "activation_metrics": dict(self.activation_metrics),
+            "attention_metrics": dict(self.attention_metrics),
+            "contribution_metrics": dict(self.contribution_metrics),
         }
 
 

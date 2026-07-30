@@ -139,20 +139,25 @@ def _std(values: list[float]) -> float:
 
 
 def _interpolate_series(points: tuple[CrossInspectLayerPoint, ...], metric_key: str, target_depth: float) -> float:
+    """One metric's value at one depth. Missing means not-a-number, never an error.
+
+    A folder can hold runs written before a metric existed alongside runs written
+    after, so asking a run for a metric it never had has to be normal.
+    """
     if not points:
         return float("nan")
 
     if target_depth <= points[0].relative_depth:
-        return points[0].metrics[metric_key]
+        return points[0].metrics.get(metric_key, float("nan"))
     if target_depth >= points[-1].relative_depth:
-        return points[-1].metrics[metric_key]
+        return points[-1].metrics.get(metric_key, float("nan"))
 
     for left_point, right_point in zip(points, points[1:]):
         if left_point.relative_depth <= target_depth <= right_point.relative_depth:
             left_depth = left_point.relative_depth
             right_depth = right_point.relative_depth
-            left_value = left_point.metrics[metric_key]
-            right_value = right_point.metrics[metric_key]
+            left_value = left_point.metrics.get(metric_key, float("nan"))
+            right_value = right_point.metrics.get(metric_key, float("nan"))
             if right_depth <= left_depth:
                 return right_value
             ratio = (target_depth - left_depth) / (right_depth - left_depth)
@@ -347,16 +352,13 @@ class CrossInspectStore:
         points: list[CrossInspectLayerPoint] = []
         for layer_entry in layer_analysis:
             layer_index = int(layer_entry["layer_index"])
-            metrics = {
-                "layer_variance": _safe_float(layer_entry["activation_metrics"]["layer_variance"]),
-                "kurtosis": _safe_float(layer_entry["activation_metrics"]["kurtosis"]),
-                "top_energy_share": _safe_float(layer_entry["activation_metrics"]["top_energy_share"]),
-                "participation_ratio": _safe_float(layer_entry["activation_metrics"]["participation_ratio"]),
-                "mean_entropy": _safe_float(layer_entry["attention_metrics"]["mean_entropy"]),
-                "sink_mass": _safe_float(layer_entry["attention_metrics"]["sink_mass"]),
-                "sink_head_ratio": _safe_float(layer_entry["attention_metrics"]["sink_head_ratio"]),
-                "logit_shift_rms": _safe_float(layer_entry["contribution_metrics"]["logit_shift_rms"]),
-            }
+            # Read whatever is there rather than a fixed list of names. A run
+            # written before a metric existed simply has no value for it.
+            metrics = {}
+            for group_id, _group_label, metric_specs in METRIC_GROUPS:
+                group_values = layer_entry.get(f"{group_id}_metrics") or {}
+                for metric_key, _metric_label in metric_specs:
+                    metrics[metric_key] = _safe_float(group_values.get(metric_key))
             points.append(
                 CrossInspectLayerPoint(
                     layer_index=layer_index,

@@ -143,40 +143,50 @@ class GroupedForTheBrowserTests(unittest.TestCase):
         self.assertEqual([entry.layer_index for entry in entries], [0, 1])
         first = entries[0]
         self.assertEqual(
-            first.activation_metrics.kurtosis, run.layers[0].metrics["kurtosis"]
+            first.activation_metrics["kurtosis"], run.layers[0].metrics["kurtosis"]
         )
         self.assertEqual(
-            first.attention_metrics.sink_mass, run.layers[0].metrics["sink_mass"]
+            first.attention_metrics["sink_mass"], run.layers[0].metrics["sink_mass"]
         )
         self.assertEqual(
-            first.contribution_metrics.logit_shift_rms,
+            first.contribution_metrics["logit_shift_rms"],
             run.layers[0].metrics["logit_shift_rms"],
         )
         self.assertEqual(first.top_tokens, run.layers[0].top_tokens)
 
 
 class RegistrationLimitTests(unittest.TestCase):
-    def test_a_brand_new_metric_name_is_refused_with_a_reason(self):
-        """New names are not possible until the log format stores a flat mapping.
+    def tearDown(self):
+        from activation_storm.metrics.registry import _REGISTRY
 
-        The browser and the log file both expect the fixed fields in types.py, so
-        the registry says so plainly instead of failing inside a request.
-        """
+        _REGISTRY.pop("my_sparsity", None)
+
+    def test_a_brand_new_metric_name_is_accepted(self):
+        """The whole point of the flat mapping: a metric can have any name."""
         from activation_storm.metrics.registry import metric as register_metric
 
-        with self.assertRaises(ValueError) as caught:
-            @register_metric(
-                name="not_a_real_field",
-                group="activation",
-                label="Nope",
-                needs="residual",
-            )
-            def _unused(residual):
-                return 0.0
+        @register_metric(
+            name="my_sparsity", group="activation", label="My Sparsity", needs="residual"
+        )
+        def my_sparsity(residual):
+            return float((residual.abs() < 0.5).float().mean())
 
-        message = str(caught.exception)
-        self.assertIn("not_a_real_field", message)
-        self.assertIn("kurtosis", message)
+        self.assertIn("my_sparsity", metric_names())
+        for entry in compute_metrics(fake_activations()).layers:
+            self.assertIn("my_sparsity", entry.metrics)
+            self.assertFalse(math.isnan(entry.metrics["my_sparsity"]))
+
+    def test_a_metric_name_with_spaces_is_refused(self):
+        """The name becomes a JSON key and a column heading."""
+        from activation_storm.metrics.registry import metric as register_metric
+
+        for bad_name in ("my sparsity", "MySparsity", "9lives", ""):
+            with self.subTest(name=bad_name), self.assertRaises(ValueError):
+                @register_metric(
+                    name=bad_name, group="activation", label="Nope", needs="residual"
+                )
+                def _unused(residual):
+                    return 0.0
 
     def test_an_unknown_need_is_refused(self):
         from activation_storm.metrics.registry import metric as register_metric

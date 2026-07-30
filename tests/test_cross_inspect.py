@@ -63,6 +63,20 @@ def make_record(
     }
 
 
+class MetricListTests(unittest.TestCase):
+    def test_the_compare_page_lists_the_same_metrics_that_get_measured(self):
+        """Two hand-written lists that must not drift apart.
+
+        The compare page cannot import the registry, because the registry pulls
+        in torch and the compare half has to work without it. So the lists are
+        separate and this test is what keeps them equal.
+        """
+        from activation_storm.cross_inspect import METRIC_KEYS
+        from activation_storm.metrics import metric_names
+
+        self.assertEqual(list(METRIC_KEYS), metric_names())
+
+
 class CrossInspectTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -151,6 +165,42 @@ class CrossInspectTests(unittest.TestCase):
         self.assertEqual(series[-1]["mean"], 4.0)
         self.assertEqual(series[0]["std"], 1.0)
         self.assertEqual(result["group_a"]["metric_summaries"]["layer_variance"]["final_value"], 4.0)
+
+    def test_a_run_written_before_a_metric_existed_does_not_break_the_average(self):
+        """Old and new runs sit in the same folder, so missing keys are normal."""
+        complete = make_record(
+            timestamp="2026-04-06T10:00:00",
+            model_id="model-a",
+            model_label="Model A",
+            prompt="Prompt one",
+            values=[1.0, 3.0],
+        )
+        older = make_record(
+            timestamp="2026-04-06T10:01:00",
+            model_id="model-a",
+            model_label="Model A",
+            prompt="Prompt two",
+            values=[3.0, 5.0],
+        )
+        for layer_entry in older["metrics"]["layer_analysis"]:
+            del layer_entry["attention_metrics"]
+
+        self.write_records("metrics_2026-04-06_10-00.jsonl", [complete, older])
+
+        result = self.store.analyze(
+            {
+                "mode": "aggregate_selected",
+                "run_ids": [
+                    "metrics_2026-04-06_10-00.jsonl:1",
+                    "metrics_2026-04-06_10-00.jsonl:2",
+                ],
+            }
+        )
+
+        # the metric both runs have is averaged across both
+        self.assertEqual(result["group_a"]["metric_trends"]["layer_variance"][0]["mean"], 2.0)
+        # the one only the newer run has comes from that run alone, not zero
+        self.assertEqual(result["group_a"]["metric_trends"]["mean_entropy"][0]["mean"], 5.0)
 
     def test_compare_groups_aligns_relative_depth_and_computes_delta(self):
         self.write_records(

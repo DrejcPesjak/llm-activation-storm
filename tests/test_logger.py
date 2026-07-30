@@ -7,14 +7,11 @@ from pathlib import Path
 
 from activation_storm.logger import LoggerConfig, RunLogger
 from activation_storm.types import (
-    ActivationMetrics,
-    AttentionMetrics,
-    ContributionMetrics,
     FlowAnalysisResult,
     FlowStep,
     LayerAnalysis,
-    TopToken,
     ModelInfo,
+    TopToken,
 )
 
 
@@ -52,9 +49,9 @@ def fake_result() -> FlowAnalysisResult:
             LayerAnalysis(
                 layer_index=0,
                 top_tokens=[TopToken(token_id=1, token='world', logit=3.5)],
-                activation_metrics=ActivationMetrics(layer_variance=1.5, kurtosis=2.5, top_energy_share=0.33, participation_ratio=1.2),
-                attention_metrics=AttentionMetrics(0.75, 0.2, 0.5),
-                contribution_metrics=ContributionMetrics(1.1),
+                activation_metrics={'layer_variance': 1.5, 'kurtosis': 2.5, 'top_energy_share': 0.33, 'participation_ratio': 1.2},
+                attention_metrics={'mean_entropy': 0.75, 'sink_mass': 0.2, 'sink_head_ratio': 0.5},
+                contribution_metrics={'logit_shift_rms': 1.1},
             ),
         ],
     )

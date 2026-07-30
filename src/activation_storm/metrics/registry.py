@@ -1,20 +1,14 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 
 import torch
 
 from ..activations import Activations
-from ..types import (
-    ActivationMetrics,
-    AttentionMetrics,
-    ContributionMetrics,
-    LayerAnalysis,
-    LayerNumbers,
-    RunMetrics,
-)
+from ..types import LayerAnalysis, LayerNumbers, RunMetrics
 
 
 NOT_AVAILABLE = float("nan")
@@ -34,11 +28,9 @@ NEEDS = {
 # read their metric list from here.
 GROUPS = ("activation", "attention", "contribution")
 
-GROUP_FIELDS = {
-    "activation": ActivationMetrics,
-    "attention": AttentionMetrics,
-    "contribution": ContributionMetrics,
-}
+# A metric name becomes a key in a JSON file and a heading on a page, so it has
+# to stay plain.
+NAME_SHAPE = re.compile(r"[a-z][a-z0-9_]*")
 
 
 @dataclass(frozen=True)
@@ -67,17 +59,11 @@ def metric(*, name: str, group: str, label: str, needs: str):
     if group not in GROUPS:
         raise ValueError(f"Metric {name!r} is in group {group!r}; expected one of {GROUPS}.")
 
-    known_fields = {field.name for field in fields(GROUP_FIELDS[group])}
-    if name not in known_fields:
-        # Until the log format stores metrics as a plain name-to-value mapping,
-        # the set of metric names is fixed by the classes in types.py, because
-        # the browser and the log file both expect exactly those fields. Fail
-        # here with an explanation rather than deep inside a request.
+    if not NAME_SHAPE.fullmatch(name):
         raise ValueError(
-            f"Cannot add metric {name!r} yet. The {group!r} group currently only "
-            f"accepts {sorted(known_fields)}, because the log format still stores "
-            f"metrics in fixed fields rather than as a plain mapping. Adding new "
-            f"metric names needs that change first."
+            f"Metric name {name!r} must be lower case letters, digits and "
+            f"underscores, starting with a letter. The name becomes a key in the "
+            f"log file and a column heading, so keep it plain."
         )
 
     def register(function: Callable[..., float]) -> Callable[..., float]:
@@ -198,13 +184,12 @@ def grouped_metrics(layer: LayerNumbers) -> dict:
     mapping has to be put back into groups before it goes out over HTTP. This
     goes away when the run page is rewritten.
     """
-    grouped = {}
-    for group, container in GROUP_FIELDS.items():
-        names = metric_names(group)
-        grouped[f"{group}_metrics"] = container(
-            **{name: layer.metrics[name] for name in names}
-        )
-    return grouped
+    return {
+        f"{group}_metrics": {
+            name: layer.metrics[name] for name in metric_names(group)
+        }
+        for group in GROUPS
+    }
 
 
 def to_layer_analysis(run_metrics: RunMetrics) -> list[LayerAnalysis]:
