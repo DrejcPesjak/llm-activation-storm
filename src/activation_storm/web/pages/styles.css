@@ -785,6 +785,10 @@ button[disabled] {
   background: linear-gradient(180deg, rgba(168, 217, 239, 0.95), rgba(94, 234, 212, 0.55));
 }
 
+.depth-bar.negative {
+  background: linear-gradient(180deg, rgba(249, 168, 212, 0.95), rgba(239, 68, 146, 0.55));
+}
+
 #storm-canvas {
   width: 100%;
   display: block;

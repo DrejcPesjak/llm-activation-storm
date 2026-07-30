@@ -39,6 +39,7 @@ const elements = {
   attentionGrid: document.getElementById("attention-grid"),
   depthMeta: document.getElementById("depth-meta"),
   depthTitle: document.getElementById("depth-title"),
+  depthInfo: document.getElementById("depth-info"),
   depthList: document.getElementById("depth-list"),
   trendMeta: document.getElementById("trend-meta"),
   metricTrends: document.getElementById("metric-trends"),
@@ -455,7 +456,10 @@ function renderDepthList(container, entries, activeLayerIndex, spec) {
 
   const values = entries.map((entry) => entry.metrics[spec.name]);
   const finiteValues = values.filter((value) => Number.isFinite(value));
-  const maxValue = Math.max(...finiteValues, 1e-6);
+  const maxMagnitude = Math.max(
+    ...finiteValues.map((value) => Math.abs(value)),
+    1e-6,
+  );
   entries.forEach((entry) => {
     const metricValue = entry.metrics[spec.name];
     const row = document.createElement("div");
@@ -469,8 +473,9 @@ function renderDepthList(container, entries, activeLayerIndex, spec) {
     barWrap.className = "depth-bar-wrap";
 
     const bar = document.createElement("div");
-    bar.className = "depth-bar";
-    bar.style.height = `${Number.isFinite(metricValue) ? (metricValue / maxValue) * 100 : 0}%`;
+    const isNegative = Number.isFinite(metricValue) && metricValue < 0;
+    bar.className = `depth-bar${isNegative ? " negative" : ""}`;
+    bar.style.height = `${Number.isFinite(metricValue) ? (Math.abs(metricValue) / maxMagnitude) * 100 : 0}%`;
     barWrap.appendChild(bar);
 
     const label = document.createElement("span");
@@ -643,9 +648,17 @@ function renderAnalysisPanels() {
   if (!state.payload) {
     elements.logitsMeta.textContent = "Awaiting analysis";
     renderLogitList(elements.logitsList, [], "Run a prompt to inspect layer LogitLens results.");
+    elements.metricsTitle.textContent = "Activation Metrics";
+    elements.attentionTitle.textContent = "Attention + Sink";
+    elements.depthTitle.textContent = "Depth Utilization";
     elements.metricsMeta.textContent = "Current layer";
     elements.attentionMeta.textContent = "Current layer";
     elements.depthMeta.textContent = "Logit shift by layer";
+    elements.depthInfo.setAttribute(
+      "aria-label",
+      "Depth Utilization: Run a prompt to inspect the registered contribution metric.",
+    );
+    elements.depthInfo.dataset.tooltip = "Run a prompt to inspect the registered contribution metric.";
     elements.trendMeta.textContent = "Layer-by-layer metric shapes";
     renderMetricGrid(elements.metricsGrid, null, [], "Run a prompt to inspect activation metrics.");
     renderMetricGrid(elements.attentionGrid, null, [], "Run a prompt to inspect attention metrics.");
@@ -664,6 +677,12 @@ function renderAnalysisPanels() {
   elements.depthMeta.textContent = contributionSpec
     ? `${contributionSpec.label} by layer`
     : "No contribution metric";
+  const contributionDescription = contributionSpec?.description || "No contribution metric is registered.";
+  elements.depthInfo.setAttribute(
+    "aria-label",
+    `${contributionSpec?.label || "Layer Contribution"}: ${contributionDescription}`,
+  );
+  elements.depthInfo.dataset.tooltip = contributionDescription;
 
   const active = activeTexture();
   if (!active) {
@@ -795,6 +814,8 @@ function clearResults() {
   elements.analysisNote.textContent = "";
   elements.stepLabel.textContent = "Step: —";
   elements.stepCounter.textContent = "0 / 0";
+  elements.stepSlider.max = "0";
+  elements.stepSlider.value = "0";
   elements.stepSlider.disabled = true;
   elements.playButton.disabled = true;
   renderAnalysisPanels();
@@ -1133,9 +1154,10 @@ async function analyzePrompt() {
   stopPlayback();
   const requestToken = state.analysisRequestToken + 1;
   state.analysisRequestToken = requestToken;
+  const requestedModel = elements.modelSelect.value;
 
   try {
-    if (state.loadedModel !== elements.modelSelect.value) {
+    if (state.loadedModel !== requestedModel) {
       await loadSelectedModel();
     }
     setAppState("running", "Running prompt…");
@@ -1152,6 +1174,13 @@ async function analyzePrompt() {
     if (requestToken !== state.analysisRequestToken) {
       return;
     }
+    state.loadedModel = payload.model?.id || null;
+    updateSelectedModelUi();
+    if (state.loadedModel !== requestedModel) {
+      throw new Error(
+        `The loaded model changed to ${payload.model?.label || state.loadedModel} in another client. Analyze again to use the selected model.`,
+      );
+    }
     state.payload = payload;
     state.layers = payload.layers || [];
     state.allTextures = payload.steps.map(createTexture);
@@ -1165,17 +1194,10 @@ async function analyzePrompt() {
     if (requestToken !== state.analysisRequestToken) {
       return;
     }
+    clearResults();
     setAppState(state.loadedModel ? "ready" : "empty");
     setStatus("Error", "busy");
     elements.stepLabel.textContent = `Step: ${error.message}`;
-    elements.stepCounter.textContent = "0 / 0";
-    elements.analysisNote.textContent = "";
-    state.payload = null;
-    state.layers = [];
-    state.allTextures = [];
-    state.visibleTextures = [];
-    renderAnalysisPanels();
-    render();
   }
 }
 
