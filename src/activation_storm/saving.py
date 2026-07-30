@@ -175,7 +175,38 @@ def _build_record(
 
 
 def _write_activations(activations, path: Path, *, save_attention: bool) -> None:
-    raise NotImplementedError("Saving raw activations is not built yet.")
+    """Write one run's raw tensors as a single `.npz`.
+
+    Everything is cast to float16, which halves the file for no loss that
+    matters when the numbers are being looked at rather than trained on. Not
+    compressed: these files are big and writing speed matters more than size.
+    """
+    import numpy  # local, so reading log files needs nothing installed
+
+    arrays = {}
+    for stage, tensor in activations.stages_for(-1).items():
+        arrays[stage] = _as_float16(tensor)
+
+    for layer in activations.layer_numbers():
+        for stage, tensor in activations.stages_for(layer).items():
+            arrays[f"L{layer:02d}.{stage}"] = _as_float16(tensor)
+        if save_attention:
+            attention = activations.attention(layer)
+            if attention is not None:
+                arrays[f"L{layer:02d}.attention"] = _as_float16(attention)
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        numpy.savez(handle, **arrays)
+
+
+def _as_float16(tensor):
+    """Works on a torch tensor without this file knowing what torch is."""
+    import numpy
+
+    if hasattr(tensor, "detach"):
+        tensor = tensor.detach().cpu().numpy()
+    return numpy.asarray(tensor).astype(numpy.float16, copy=False)
 
 
 # ---------------------------------------------------------------- reading ----

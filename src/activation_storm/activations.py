@@ -78,6 +78,15 @@ class Activations:
             return None
         return self._attentions.get(layer)
 
+    def stages_for(self, layer: int) -> dict[str, torch.Tensor]:
+        """Every stage actually captured for this layer.
+
+        Read this rather than the model's stage list. Pythia-style models run
+        attention and the MLP side by side and so have no `resid_after_attn`;
+        going by what was captured means no special case for them.
+        """
+        return dict(self._stages.get(layer, {}))
+
     def has_attention(self) -> bool:
         return self._attentions is not None
 
