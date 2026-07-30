@@ -37,6 +37,13 @@
             </label>
             <div class="actions">
               <button id="analyze-button" type="button">Analyze Flow</button>
+              <div class="save-options">
+                <label><input id="save-run" type="checkbox" checked /> <span>Save this run</span></label>
+                <label class="save-activations-option">
+                  <input id="save-activations" type="checkbox" />
+                  <span>Also save raw activations <small>~13 MB for a short 3B run; batch totals can reach tens of GB</small></span>
+                </label>
+              </div>
               <button id="play-button" class="button-secondary" type="button" disabled>Play</button>
             </div>
           </div>

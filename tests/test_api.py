@@ -148,6 +148,7 @@ class ApiTests(unittest.TestCase):
     def test_models_payload(self):
         payload = self.app.models_payload()
         self.assertIsNone(payload['loaded'])
+        self.assertFalse(payload['logging_enabled'])
         self.assertEqual(payload['models'][0]['stage_sequence'][0], 'embeddings')
 
     def test_load_and_unload_are_explicit(self):
@@ -247,9 +248,10 @@ class ApiTests(unittest.TestCase):
         app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
 
         app.load_model_payload({'name': 'tl:fake'})
-        payload = app.analyze({'prompt': 'hello'})
+        payload = app.analyze({'prompt': 'hello', 'save': True})
 
         self.assertEqual(payload['target_token'], 'hello')
+        self.assertTrue(payload['saved_to'].endswith('.jsonl'))
         files = list(self.log_dir.glob('metrics_*.jsonl'))
         self.assertEqual(len(files), 1)
         lines = files[0].read_text(encoding='utf-8').strip().splitlines()
@@ -264,6 +266,57 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(record['layers'][0]['layer'], 0)
         self.assertIn('kurtosis', record['layers'][0]['metrics'])
 
+    def test_unticked_save_writes_nothing_even_when_logging_is_allowed(self):
+        app = ActivationStormApp(
+            static_dir=self.static_dir,
+            save_runs=True,
+            log_dir=self.log_dir,
+        )
+        app.load_model_payload({'name': 'tl:fake'})
+
+        payload = app.analyze({'prompt': 'hello', 'save': False})
+
+        self.assertIsNone(payload['saved_to'])
+        self.assertEqual(list(self.log_dir.glob('*.jsonl')), [])
+
+    def test_disable_logging_is_a_hard_permission(self):
+        self.app.load_model_payload({'name': 'tl:fake'})
+
+        payload = self.app.analyze(
+            {'prompt': 'hello', 'save': True, 'save_activations': True}
+        )
+
+        self.assertIsNone(payload['saved_to'])
+        self.assertFalse(self.log_dir.exists())
+
+    def test_raw_activations_are_written_only_when_asked_for(self):
+        app = ActivationStormApp(
+            static_dir=self.static_dir,
+            save_runs=True,
+            log_dir=self.log_dir,
+        )
+        app.load_model_payload({'name': 'tl:fake'})
+
+        app.analyze({'prompt': 'numbers only', 'save': True})
+        self.assertFalse((self.log_dir / 'activations').exists())
+
+        app.analyze(
+            {
+                'prompt': 'with tensors',
+                'save': True,
+                'save_activations': True,
+            }
+        )
+        activation_files = list((self.log_dir / 'activations').glob('*.npz'))
+        self.assertEqual(len(activation_files), 1)
+        log_file = next(self.log_dir.glob('metrics_*.jsonl'))
+        records = [
+            json.loads(line)
+            for line in log_file.read_text(encoding='utf-8').splitlines()
+        ]
+        self.assertIsNone(records[0]['activations_file'])
+        self.assertTrue(records[1]['activations_file'].endswith('.npz'))
+
     def test_saving_failure_does_not_break_analysis(self):
         """A log the app cannot write must not take the answer away."""
         app = ActivationStormApp(
@@ -274,7 +327,7 @@ class ApiTests(unittest.TestCase):
         )
 
         app.load_model_payload({'name': 'tl:fake'})
-        payload = app.analyze({'prompt': 'hello'})
+        payload = app.analyze({'prompt': 'hello', 'save': True})
 
         self.assertEqual(payload['target_token'], 'hello')
 
@@ -291,7 +344,7 @@ class ApiTests(unittest.TestCase):
     def test_cross_inspect_runs_payload_reads_logged_metrics(self):
         app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
         app.load_model_payload({'name': 'tl:fake'})
-        app.analyze({'prompt': 'hello'})
+        app.analyze({'prompt': 'hello', 'save': True})
 
         payload = app.cross_inspect_runs_payload()
 
@@ -304,8 +357,8 @@ class ApiTests(unittest.TestCase):
     def test_cross_inspect_analyze_payload_aggregates_selection(self):
         app = ActivationStormApp(static_dir=self.static_dir, save_runs=True, log_dir=self.log_dir)
         app.load_model_payload({'name': 'tl:fake'})
-        app.analyze({'prompt': 'hello'})
-        app.analyze({'prompt': 'world'})
+        app.analyze({'prompt': 'hello', 'save': True})
+        app.analyze({'prompt': 'world', 'save': True})
 
         # Runs now carry a generated id, so ask the page which runs it can see
         # rather than guessing a file name and line number.

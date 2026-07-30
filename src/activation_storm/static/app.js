@@ -10,6 +10,7 @@ const state = {
   lastPromptWasDefault: true,
   analysisRequestToken: 0,
   loadedModel: null,
+  loggingEnabled: true,
   phase: "empty",
 };
 
@@ -19,6 +20,8 @@ const elements = {
   loadButton: document.getElementById("load-button"),
   unloadButton: document.getElementById("unload-button"),
   analyzeButton: document.getElementById("analyze-button"),
+  saveRun: document.getElementById("save-run"),
+  saveActivations: document.getElementById("save-activations"),
   playButton: document.getElementById("play-button"),
   architectureButton: document.getElementById("architecture-button"),
   stepSlider: document.getElementById("step-slider"),
@@ -120,6 +123,10 @@ function setAppState(phase, message = "") {
   elements.unloadButton.disabled = busy || !state.loadedModel;
   elements.analyzeButton.disabled = busy || !hasSelection;
   elements.architectureButton.disabled = busy || !state.loadedModel;
+  elements.saveRun.disabled = busy || !state.loggingEnabled;
+  elements.saveActivations.disabled = (
+    busy || !state.loggingEnabled || !elements.saveRun.checked
+  );
   elements.busyOverlay.hidden = !busy;
   if (busy) {
     elements.busyMessage.textContent = message;
@@ -210,6 +217,20 @@ function displayTokens() {
   }
   const rowIndices = displayRowIndices();
   return rowIndices.map((index) => state.payload.tokens[index]);
+}
+
+function analysisSummary() {
+  if (!state.payload) {
+    return "";
+  }
+  const visibleCount = visibleTokenMask().filter(Boolean).length;
+  const tokenSummary = elements.toggleSpecial.checked
+    ? `${state.payload.tokens.length} total tokens across ${state.payload.steps.length} stage steps, including special tokens.`
+    : `${visibleCount} visible prompt tokens shown out of ${state.payload.tokens.length} total tokens across ${state.payload.steps.length} stage steps.`;
+  const savedSummary = state.payload.saved_to
+    ? ` Saved to ${state.payload.saved_to}.`
+    : "";
+  return `${tokenSummary}${savedSummary}`;
 }
 
 function lerpColor(base, magnitude) {
@@ -1050,6 +1071,11 @@ function render() {
 async function loadModels() {
   const payload = await fetchJson("/api/models");
   state.models = payload.models;
+  state.loggingEnabled = Boolean(payload.logging_enabled);
+  if (!state.loggingEnabled) {
+    elements.saveRun.checked = false;
+    elements.saveActivations.checked = false;
+  }
   elements.modelSelect.innerHTML = "";
   payload.models.forEach((model) => {
     const option = document.createElement("option");
@@ -1118,6 +1144,8 @@ async function analyzePrompt() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt: elements.promptInput.value,
+        save: elements.saveRun.checked,
+        save_activations: elements.saveActivations.checked,
       }),
     });
 
@@ -1129,10 +1157,7 @@ async function analyzePrompt() {
     state.allTextures = payload.steps.map(createTexture);
     renderTokenStrip();
     renderAnalysisPanels();
-    const visibleCount = visibleTokenMask().filter(Boolean).length;
-    elements.analysisNote.textContent = elements.toggleSpecial.checked
-      ? `${payload.tokens.length} total tokens across ${payload.steps.length} stage steps, including special tokens.`
-      : `${visibleCount} visible prompt tokens shown out of ${payload.tokens.length} total tokens across ${payload.steps.length} stage steps.`;
+    elements.analysisNote.textContent = analysisSummary();
     resizeCanvas();
     updateVisibleSteps();
     setAppState("ready");
@@ -1163,6 +1188,12 @@ elements.loadButton.addEventListener("click", async () => {
 });
 elements.unloadButton.addEventListener("click", unloadModel);
 elements.analyzeButton.addEventListener("click", analyzePrompt);
+elements.saveRun.addEventListener("change", () => {
+  if (!elements.saveRun.checked) {
+    elements.saveActivations.checked = false;
+  }
+  setAppState(state.phase);
+});
 elements.playButton.addEventListener("click", togglePlayback);
 elements.architectureButton.addEventListener("click", showArchitecture);
 elements.architectureClose.addEventListener("click", closeArchitecture);
@@ -1186,10 +1217,7 @@ elements.toggleSpecial.addEventListener("change", () => {
     renderTokenStrip();
     const active = activeTexture();
     updateVisibleSteps(active ? active.step_index : null);
-    const visibleCount = visibleTokenMask().filter(Boolean).length;
-    elements.analysisNote.textContent = elements.toggleSpecial.checked
-      ? `${state.payload.tokens.length} total tokens across ${state.payload.steps.length} stage steps, including special tokens.`
-      : `${visibleCount} visible prompt tokens shown out of ${state.payload.tokens.length} total tokens across ${state.payload.steps.length} stage steps.`;
+    elements.analysisNote.textContent = analysisSummary();
   }
 });
 window.addEventListener("resize", resizeCanvas);

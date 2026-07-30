@@ -110,6 +110,7 @@ class ActivationStormApp:
         return {
             "models": [model.to_dict() for model in running.list_models()],
             "loaded": current.id if current is not None else None,
+            "logging_enabled": self.save_runs,
         }
 
     def load_model_payload(self, payload: dict) -> dict:
@@ -126,15 +127,24 @@ class ActivationStormApp:
     def analyze(self, payload: dict) -> dict:
         """Run once, then make every number and picture the page needs."""
         prompt = payload.get("prompt", "")
+        save_requested = self.save_runs and bool(payload.get("save", False))
+        save_activations = save_requested and bool(
+            payload.get("save_activations", False)
+        )
         activations = running.run_prompt(
             prompt,
-            include_attention=needs_attention(),
+            include_attention=needs_attention() or save_activations,
             include_logits=needs_logits(),
         )
         try:
             run_metrics = compute_metrics(activations)
             steps = build_flow_steps(activations)
-            self._save_run(run_metrics)
+            saved_to = self._save_run(
+                run_metrics,
+                activations=activations if save_activations else None,
+                save_attention=save_activations,
+                requested=save_requested,
+            )
             return {
                 "model": activations.model.to_dict(),
                 "tokens": list(activations.tokens),
@@ -144,6 +154,7 @@ class ActivationStormApp:
                 "steps": [step.to_dict() for step in steps],
                 "layers": [layer.to_dict() for layer in run_metrics.layers],
                 "metric_catalog": metric_catalog(),
+                "saved_to": saved_to,
             }
         finally:
             activations.release()
@@ -165,14 +176,29 @@ class ActivationStormApp:
     def cross_inspect_analyze_payload(self, payload: dict) -> dict:
         return self.cross_inspect_store.analyze(payload)
 
-    def _save_run(self, run_metrics) -> None:
+    def _save_run(
+        self,
+        run_metrics,
+        *,
+        activations=None,
+        save_attention: bool = False,
+        requested: bool = False,
+    ) -> str | None:
         """Saving must never take an answer away from the browser."""
-        if not self.save_runs:
-            return
+        if not self.save_runs or not requested:
+            return None
         try:
-            save_run(run_metrics, log_dir=self.log_dir, source="gui")
+            path = save_run(
+                run_metrics,
+                log_dir=self.log_dir,
+                source="gui",
+                activations=activations,
+                save_attention=save_attention,
+            )
+            return str(path)
         except Exception:
             print("Saving the run failed.", file=sys.stderr)
+            return None
 
 
 class ActivationStormHandler(BaseHTTPRequestHandler):
