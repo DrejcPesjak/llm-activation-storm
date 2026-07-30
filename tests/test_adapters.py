@@ -5,7 +5,7 @@ from pathlib import Path
 
 from transformer_lens.loading_from_pretrained import get_official_model_name
 
-from activation_storm.cross_inspect import legacy_name
+from activation_storm.saving import legacy_name
 from activation_storm.models import find
 from activation_storm.models.find import find_custom_modules, prefixed_name
 from activation_storm.models.transformer_lens import (

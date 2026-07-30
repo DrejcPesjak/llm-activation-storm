@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-import json
 import math
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+
+from .saving import SavedRun, read_runs
 
 
 METRIC_GROUPS = (
@@ -54,6 +55,10 @@ class CrossInspectRunSummary:
     prompt_preview: str
     target_token: str
     metrics_layer_count: int
+    # Where the run came from, and which batch it belonged to. The page filters
+    # by these, because the browser cannot see the files themselves.
+    source: str = "gui"
+    batch_id: str | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -68,6 +73,8 @@ class CrossInspectRunSummary:
             "prompt_preview": self.prompt_preview,
             "target_token": self.target_token,
             "metrics_layer_count": self.metrics_layer_count,
+            "source": self.source,
+            "batch_id": self.batch_id,
         }
 
 
@@ -85,22 +92,47 @@ class CrossInspectRunRecord:
     sort_timestamp: datetime
 
 
-def legacy_name(model_id: str) -> str:
-    """Map a model id written by an older version onto today's prefixed name.
+def _to_record(run: SavedRun) -> CrossInspectRunRecord:
+    """Turn one saved run into the shape the compare maths works on."""
+    if not run.layers:
+        raise ValueError("A run with no layers cannot be compared.")
 
-    Log files written before model names got a `tl:` / `custom:` prefix store the
-    bare id, e.g. `gpt2-small` or `google/gemma-3-4b-it`. Without this the same
-    model would look like two different ones, and old runs could not be compared
-    against new ones.
+    points = sorted(
+        (
+            CrossInspectLayerPoint(
+                layer_index=layer.layer,
+                # Depth comes from the number of layers actually in the record,
+                # not from the model's layer count. Those are the same in every
+                # file written so far, and changing it would move every line on
+                # the page.
+                relative_depth=_relative_depth(layer.layer, len(run.layers)),
+                metrics=layer.metrics,
+            )
+            for layer in run.layers
+        ),
+        key=lambda point: point.layer_index,
+    )
 
-    Kept here rather than imported from `models/` on purpose: this file must stay
-    free of torch so the compare page can work without loading anything.
-    """
-    if ":" in model_id:
-        return model_id
-    if model_id == "google/gemma-3-4b-it":
-        return "custom:gemma-3-4b-it"
-    return f"tl:{model_id}"
+    summary = CrossInspectRunSummary(
+        run_id=run.run_id,
+        timestamp=run.timestamp,
+        log_file=run.log_file,
+        model_id=run.model_name,
+        model_label=run.model_label,
+        prompt_mode=run.prompt_style,
+        layer_count=run.layer_count,
+        prompt=run.prompt,
+        prompt_preview=_prompt_preview(run.prompt),
+        target_token=run.target_token,
+        metrics_layer_count=len(points),
+        source=run.source,
+        batch_id=run.batch_id,
+    )
+    return CrossInspectRunRecord(
+        summary=summary,
+        layer_points=tuple(points),
+        sort_timestamp=datetime.fromisoformat(run.timestamp),
+    )
 
 
 def _prompt_preview(prompt: str, limit: int = 96) -> str:
@@ -108,12 +140,6 @@ def _prompt_preview(prompt: str, limit: int = 96) -> str:
     if len(compact) <= limit:
         return compact
     return f"{compact[: limit - 1].rstrip()}…"
-
-
-def _safe_float(value) -> float:
-    if value is None:
-        return float("nan")
-    return float(value)
 
 
 def _relative_depth(layer_index: int, layer_count: int) -> float:
@@ -163,7 +189,7 @@ def _interpolate_series(points: tuple[CrossInspectLayerPoint, ...], metric_key: 
             ratio = (target_depth - left_depth) / (right_depth - left_depth)
             return left_value + (right_value - left_value) * ratio
 
-    return points[-1].metrics[metric_key]
+    return points[-1].metrics.get(metric_key, float("nan"))
 
 
 class CrossInspectStore:
@@ -228,25 +254,12 @@ class CrossInspectStore:
         raise ValueError(f"Unsupported cross-inspect mode: {mode}")
 
     def load_run_records(self) -> list[CrossInspectRunRecord]:
-        records: list[CrossInspectRunRecord] = []
-        if not self.log_dir.exists():
-            return records
-
-        for log_path in sorted(self.log_dir.glob("metrics_*.jsonl")):
+        records = []
+        for run in read_runs(self.log_dir):
             try:
-                lines = log_path.read_text(encoding="utf-8").splitlines()
-            except OSError:
+                records.append(_to_record(run))
+            except (ValueError, TypeError):
                 continue
-            for line_number, raw_line in enumerate(lines, start=1):
-                raw_line = raw_line.strip()
-                if not raw_line:
-                    continue
-                try:
-                    payload = json.loads(raw_line)
-                    record = self._parse_run_record(payload=payload, log_path=log_path, line_number=line_number)
-                except (ValueError, TypeError, json.JSONDecodeError):
-                    continue
-                records.append(record)
 
         records.sort(key=lambda record: (record.sort_timestamp, record.summary.log_file, record.summary.run_id), reverse=True)
         return records
@@ -338,54 +351,6 @@ class CrossInspectStore:
                 "final_value": round(series[-1]["mean_delta"], 6),
             }
         return summaries
-
-    def _parse_run_record(self, payload: dict, log_path: Path, line_number: int) -> CrossInspectRunRecord:
-        timestamp = str(payload["timestamp"])
-        model = payload["model"]
-        prompt = str(payload["request"]["prompt"])
-        target_token = str(payload.get("context", {}).get("target_token", ""))
-        layer_analysis = payload["metrics"]["layer_analysis"]
-        if not isinstance(layer_analysis, list) or not layer_analysis:
-            raise ValueError("Missing layer_analysis entries.")
-
-        layer_count = int(model.get("layer_count") or len(layer_analysis))
-        points: list[CrossInspectLayerPoint] = []
-        for layer_entry in layer_analysis:
-            layer_index = int(layer_entry["layer_index"])
-            # Read whatever is there rather than a fixed list of names. A run
-            # written before a metric existed simply has no value for it.
-            metrics = {}
-            for group_id, _group_label, metric_specs in METRIC_GROUPS:
-                group_values = layer_entry.get(f"{group_id}_metrics") or {}
-                for metric_key, _metric_label in metric_specs:
-                    metrics[metric_key] = _safe_float(group_values.get(metric_key))
-            points.append(
-                CrossInspectLayerPoint(
-                    layer_index=layer_index,
-                    relative_depth=_relative_depth(layer_index, len(layer_analysis)),
-                    metrics=metrics,
-                )
-            )
-        points.sort(key=lambda point: point.layer_index)
-
-        summary = CrossInspectRunSummary(
-            run_id=f"{log_path.name}:{line_number}",
-            timestamp=timestamp,
-            log_file=log_path.name,
-            model_id=legacy_name(str(model["id"])),
-            model_label=str(model["label"]),
-            prompt_mode=str(model.get("prompt_mode", "base")),
-            layer_count=layer_count,
-            prompt=prompt,
-            prompt_preview=_prompt_preview(prompt),
-            target_token=target_token,
-            metrics_layer_count=len(points),
-        )
-        return CrossInspectRunRecord(
-            summary=summary,
-            layer_points=tuple(points),
-            sort_timestamp=datetime.fromisoformat(timestamp),
-        )
 
     @staticmethod
     def _dedupe_run_ids(run_ids: list[str]) -> list[str]:

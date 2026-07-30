@@ -7,7 +7,6 @@ from pathlib import Path
 
 from activation_storm.activations import Activations
 from activation_storm.api import ActivationStormApp
-from activation_storm.logger import LoggerConfig, RunLogger
 from activation_storm.types import (
     FlowStep,
     LayerNumbers,
@@ -140,11 +139,6 @@ class FakeAdapter:
         )
 
 
-class BrokenLogger:
-    def log_metrics(self, **_kwargs):
-        raise RuntimeError("log write failed")
-
-
 class ApiTests(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -190,37 +184,42 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.fake_adapter.include_attention_calls[-1], True)
         self.assertEqual(self.fake_adapter.include_logits_calls[-1], True)
 
-    def test_layer_analysis_payload_logs_metrics_record(self):
-        log_dir = Path(self.tempdir.name) / 'logs'
-        logger = RunLogger(LoggerConfig(log_dir=log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger)
+    def test_layer_analysis_payload_saves_the_run(self):
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
 
-        payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello', 'include_special_tokens': True})
+        payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         self.assertEqual(payload['target_token'], 'hello')
-        files = list(log_dir.glob('metrics_2026-03-30_12-00.jsonl'))
+        files = list(self.log_dir.glob('metrics_*.jsonl'))
         self.assertEqual(len(files), 1)
         lines = files[0].read_text(encoding='utf-8').strip().splitlines()
         self.assertEqual(len(lines), 1)
         record = json.loads(lines[0])
-        self.assertEqual(record['log_type'], 'metrics')
-        self.assertEqual(record['model']['id'], 'tl:fake')
-        self.assertEqual(record['request']['prompt'], 'hello')
-        self.assertTrue(record['request']['include_special_tokens'])
-        self.assertEqual(record['context']['tokens'], ['hello'])
-        self.assertEqual(record['metrics']['layer_analysis'][0]['layer_index'], 0)
+        self.assertEqual(record['format_version'], 2)
+        self.assertEqual(record['source'], 'gui')
+        self.assertIsNone(record['batch_id'])
+        self.assertEqual(record['model']['name'], 'tl:fake')
+        self.assertEqual(record['prompt']['text'], 'hello')
+        self.assertEqual(record['prompt']['tokens'], ['hello'])
+        self.assertEqual(record['layers'][0]['layer'], 0)
+        self.assertEqual(record['layers'][0]['metrics']['kurtosis'], 2.5)
 
-    def test_analyze_does_not_log_metrics_record(self):
-        log_dir = Path(self.tempdir.name) / 'logs'
-        logger = RunLogger(LoggerConfig(log_dir=log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger)
+    def test_analyze_does_not_save_a_run(self):
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
 
         app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
 
-        self.assertEqual(list(log_dir.glob('*.jsonl')), [])
+        self.assertEqual(list(self.log_dir.glob('*.jsonl')), [])
 
-    def test_logging_failure_does_not_break_layer_analysis(self):
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=BrokenLogger())
+    def test_saving_failure_does_not_break_layer_analysis(self):
+        """A log the app cannot write must not take the answer away."""
+        app = ActivationStormApp(
+            static_dir=self.static_dir,
+            registry={'tl:fake': self.fake_adapter},
+            save_runs=True,
+            # a file where the folder should be, so writing cannot work
+            log_dir=self.static_dir / 'index.html',
+        )
 
         payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
 
@@ -236,8 +235,7 @@ class ApiTests(unittest.TestCase):
             self.app.architecture_payload('missing')
 
     def test_cross_inspect_runs_payload_reads_logged_metrics(self):
-        logger = RunLogger(LoggerConfig(log_dir=self.log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger, log_dir=self.log_dir)
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
         app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         payload = app.cross_inspect_runs_payload()
@@ -245,16 +243,22 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(payload['runs']), 1)
         self.assertEqual(payload['runs'][0]['model_id'], 'tl:fake')
         self.assertEqual(payload['runs'][0]['prompt_preview'], 'hello')
+        self.assertEqual(payload['runs'][0]['source'], 'gui')
+        self.assertIsNone(payload['runs'][0]['batch_id'])
 
     def test_cross_inspect_analyze_payload_aggregates_selection(self):
-        logger = RunLogger(LoggerConfig(log_dir=self.log_dir, enabled=True), session_stamp="2026-03-30_12-00")
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, logger=logger, log_dir=self.log_dir)
+        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
         app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
         app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'world'})
 
+        # Runs now carry a generated id, so ask the page which runs it can see
+        # rather than guessing a file name and line number.
+        run_ids = [run['run_id'] for run in app.cross_inspect_runs_payload()['runs']]
+        self.assertEqual(len(run_ids), 2)
+
         result = app.cross_inspect_analyze_payload({
             'mode': 'aggregate_selected',
-            'run_ids': ['metrics_2026-03-30_12-00.jsonl:1', 'metrics_2026-03-30_12-00.jsonl:2'],
+            'run_ids': run_ids,
         })
 
         self.assertEqual(result['group_a']['run_count'], 2)

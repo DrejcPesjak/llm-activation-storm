@@ -10,9 +10,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from .cross_inspect import CrossInspectStore
-from .logger import LoggerConfig, RunLogger
 from .metrics import needs_attention, needs_logits, to_layer_analysis
 from .models.find import build_registry
+from .saving import save_run
 
 
 class ActivationStormApp:
@@ -20,12 +20,12 @@ class ActivationStormApp:
         self,
         static_dir: Path,
         registry: dict | None = None,
-        logger: RunLogger | None = None,
+        save_runs: bool = False,
         log_dir: Path | None = None,
     ) -> None:
         self.static_dir = static_dir
         self.registry = registry if registry is not None else build_registry()
-        self.logger = logger
+        self.save_runs = save_runs
         self.log_dir = log_dir or Path("logs")
         self.cross_inspect_store = CrossInspectStore(self.log_dir)
 
@@ -49,7 +49,6 @@ class ActivationStormApp:
         """The per-layer numbers, and the log line that records them."""
         model = self._model_for(payload)
         prompt = payload.get("prompt", "")
-        include_special_tokens = bool(payload.get("include_special_tokens", False))
 
         # Work out what the registered metrics actually need before running, so
         # nothing is captured that nobody is going to look at.
@@ -63,11 +62,7 @@ class ActivationStormApp:
             # The browser reads metrics grouped into three panels, so the flat
             # numbers are put back into groups on the way out.
             result = activations.flow_result(to_layer_analysis(run_metrics))
-            self._log_metrics(
-                prompt=prompt,
-                include_special_tokens=include_special_tokens,
-                result=result,
-            )
+            self._save_run(run_metrics)
             result_dict = result.to_dict()
         finally:
             activations.release()
@@ -106,23 +101,14 @@ class ActivationStormApp:
     def cross_inspect_analyze_payload(self, payload: dict) -> dict:
         return self.cross_inspect_store.analyze(payload)
 
-    def _log_metrics(
-        self,
-        *,
-        prompt: str,
-        include_special_tokens: bool,
-        result,
-    ) -> None:
-        if self.logger is None:
+    def _save_run(self, run_metrics) -> None:
+        """Saving must never take an answer away from the browser."""
+        if not self.save_runs:
             return
         try:
-            self.logger.log_metrics(
-                prompt=prompt,
-                include_special_tokens=include_special_tokens,
-                result=result,
-            )
+            save_run(run_metrics, log_dir=self.log_dir, source="gui")
         except Exception:
-            print("Metric logging failed.", file=sys.stderr)
+            print("Saving the run failed.", file=sys.stderr)
 
 
 class ActivationStormHandler(BaseHTTPRequestHandler):
@@ -227,10 +213,9 @@ def run_server(
 ) -> None:
     static_dir = Path(__file__).with_name("static")
     log_dir_path = Path(log_dir)
-    logger = None
-    if enable_logging:
-        logger = RunLogger(LoggerConfig(log_dir=log_dir_path, enabled=True))
-    app = ActivationStormApp(static_dir=static_dir, logger=logger, log_dir=log_dir_path)
+    app = ActivationStormApp(
+        static_dir=static_dir, save_runs=enable_logging, log_dir=log_dir_path
+    )
     server = ActivationStormServer((host, port), ActivationStormHandler, app)
     print(f"Activation Storm running at http://{host}:{port}")
     try:
