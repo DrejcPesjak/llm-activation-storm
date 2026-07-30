@@ -58,7 +58,7 @@ def save_run(
     """
     _check_source(source)
     if batch_id is not None:
-        _check_batch_id(batch_id)
+        validate_batch_id(batch_id)
 
     folder = Path(log_dir)
     run_id = _new_run_id()
@@ -110,7 +110,8 @@ def _check_source(source: str) -> None:
         raise ValueError(f"source must be one of {SOURCES}, not {source!r}.")
 
 
-def _check_batch_id(batch_id: str) -> None:
+def validate_batch_id(batch_id: str) -> None:
+    """Check a batch name before a slow model load starts."""
     if not BATCH_NAME.fullmatch(batch_id):
         raise ValueError(
             f"Batch name {batch_id!r} must be 1 to 64 letters, digits, dots, "

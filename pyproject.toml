@@ -13,6 +13,9 @@ requires-python = ">=3.10"
 # setting the machine up, not to this file. Install this with --no-deps into an
 # environment that already has them.
 
+[project.scripts]
+activation-storm = "activation_storm.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

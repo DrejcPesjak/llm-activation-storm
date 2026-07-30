@@ -31,13 +31,26 @@ pip install torch accelerate transformer-lens
 pip install -e . --no-deps      # so `import activation_storm` works anywhere
 ```
 
-Run:
+Run the browser app:
 
 ```bash
-python -m src.activation_storm --host 127.0.0.1 --port 8000
+activation-storm serve --host 127.0.0.1 --port 8000
 ```
 
 Then open `http://127.0.0.1:8000`.
+
+Run a prompt batch:
+
+```bash
+activation-storm batch prompts.txt \
+  --model tl:qwen3-1.7b \
+  --name sweep-1 \
+  --log-dir logs
+```
+
+The prompt file is one prompt per line. Blank lines and lines starting with
+`#` are skipped. Add `--save-activations` only when the large raw tensor files
+are needed.
 
 Notes:
 - this visualizes activations only, not weights
