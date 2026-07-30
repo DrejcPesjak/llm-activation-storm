@@ -17,4 +17,4 @@ requires-python = ">=3.10"
 where = ["src"]
 
 [tool.setuptools.package-data]
-activation_storm = ["static/*"]
+activation_storm = ["web/pages/*"]

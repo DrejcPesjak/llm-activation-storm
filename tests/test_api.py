@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 import torch
 
 from activation_storm import running
 from activation_storm.activations import Activations
-from activation_storm.api import ActivationStormApp, build_flow_steps
 from activation_storm.loaded_model import LoadedModel
+from activation_storm.web.routes import ActivationStormApp, build_flow_steps
 from activation_storm.types import (
     ModelInfo,
     TopToken,
@@ -438,6 +441,31 @@ class PictureBuilderTests(unittest.TestCase):
             [step.stage for step in steps[1:4]],
             ['attn_out', 'mlp_out', 'resid_after_mlp'],
         )
+
+
+class ServerSafetyTests(unittest.TestCase):
+    def test_non_loopback_binding_prints_a_warning(self):
+        from activation_storm.web import server
+
+        fake_server = mock.Mock()
+        fake_server.serve_forever.side_effect = KeyboardInterrupt
+        output = io.StringIO()
+        with mock.patch.object(
+            server, 'ActivationStormServer', return_value=fake_server
+        ), redirect_stdout(output):
+            server.run_server(host='192.0.2.1', port=8123)
+
+        self.assertIn('WARNING', output.getvalue())
+        self.assertIn('non-loopback', output.getvalue())
+        fake_server.server_close.assert_called_once()
+
+    def test_loopback_addresses_are_recognized(self):
+        from activation_storm.web.server import _is_loopback
+
+        self.assertTrue(_is_loopback('127.0.0.1'))
+        self.assertTrue(_is_loopback('::1'))
+        self.assertTrue(_is_loopback('localhost'))
+        self.assertFalse(_is_loopback('0.0.0.0'))
 
 
 if __name__ == '__main__':
