@@ -73,11 +73,18 @@ class ModelFile:
         """The `print(model)` text. Loads the model if it is not already loaded."""
         raise NotImplementedError
 
-    def run(self, prompt: str, *, include_attention: bool = True) -> Activations:
+    def run(
+        self,
+        prompt: str,
+        *,
+        include_attention: bool = True,
+        include_logits: bool = True,
+    ) -> Activations:
         """Run one prompt through the model and hand back the raw activations.
 
         Does no measuring. Set `include_attention` to False to skip capturing the
-        attention probabilities when nothing is going to look at them.
+        attention probabilities when nothing is going to look at them. Set
+        `include_logits` to False when nothing needs logit-lens values.
         """
         raise NotImplementedError
 

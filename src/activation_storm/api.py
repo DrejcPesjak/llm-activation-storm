@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import sys
@@ -9,10 +10,62 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import torch
+
 from .cross_inspect import CrossInspectStore
 from . import running
 from .metrics import needs_attention, needs_logits, to_layer_analysis
 from .saving import save_run
+from .types import FlowStep
+
+
+STAGE_LABELS = {
+    "embeddings": "EMB",
+    "attn_out": "ATTN",
+    "resid_after_attn": "RESID",
+    "mlp_out": "MLP",
+    "resid_after_mlp": "RESID",
+}
+
+
+def signed_scale(values: torch.Tensor, quantile: float = 0.995) -> float:
+    flat = values.abs().reshape(-1)
+    if flat.numel() == 0:
+        return 1.0
+    scale = float(torch.quantile(flat, quantile).item())
+    return scale if scale > 1e-6 else 1.0
+
+
+def encode_signed_field(values: torch.Tensor, scale: float) -> str:
+    normalized = torch.clamp(values / scale, -1.0, 1.0)
+    quantized = torch.round((normalized + 1.0) * 127.5).to(torch.uint8)
+    return base64.b64encode(quantized.numpy().tobytes()).decode("ascii")
+
+
+def build_flow_steps(activations) -> list[FlowStep]:
+    """Turn captured stages into the small pictures the run page draws."""
+    steps: list[FlowStep] = []
+    layer_numbers = [-1, *activations.layer_numbers()]
+    for layer in layer_numbers:
+        captured = activations.stages_for(layer)
+        for stage_id in activations.model.stage_sequence:
+            if stage_id not in captured:
+                continue
+            field = activations.selected(captured[stage_id])
+            scale = signed_scale(field)
+            steps.append(
+                FlowStep(
+                    step_index=len(steps),
+                    layer_index=layer,
+                    stage_id=stage_id,
+                    stage_label=STAGE_LABELS[stage_id],
+                    rows=int(field.shape[0]),
+                    cols=int(field.shape[1]),
+                    scale=round(scale, 6),
+                    encoded_field=encode_signed_field(field, scale),
+                )
+            )
+    return steps
 
 
 class ActivationStormApp:
@@ -43,7 +96,7 @@ class ActivationStormApp:
             payload.get("prompt", ""), include_attention=False, include_logits=False
         )
         try:
-            return activations.flow_result().to_dict()
+            return activations.flow_result(build_flow_steps(activations)).to_dict()
         finally:
             activations.release()
 
@@ -63,7 +116,10 @@ class ActivationStormApp:
             run_metrics = model.compute_metrics(activations)
             # The browser reads metrics grouped into three panels, so the flat
             # numbers are put back into groups on the way out.
-            result = activations.flow_result(to_layer_analysis(run_metrics))
+            result = activations.flow_result(
+                build_flow_steps(activations),
+                to_layer_analysis(run_metrics),
+            )
             self._save_run(run_metrics)
             result_dict = result.to_dict()
         finally:

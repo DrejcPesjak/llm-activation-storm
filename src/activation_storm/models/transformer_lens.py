@@ -10,14 +10,9 @@ from transformer_lens.loading_from_pretrained import get_official_model_name
 
 from ..activations import Activations
 from ..metrics import compute_metrics as run_metrics
-from ..capture import (
-    STAGE_SPECS,
-    encode_signed_field,
-    signed_scale,
-    top_logit_tokens,
-)
+from ..capture import STAGE_SPECS, top_logit_tokens
 from ..loaded_model import LoadedModel
-from ..types import FlowStep, ModelInfo, RunMetrics, TopToken
+from ..types import ModelInfo, RunMetrics, TopToken
 from .base import DEFAULT_PROMPTS, ModelFile, simple_logit_lens
 
 
@@ -66,13 +61,6 @@ def build_model_files() -> list[tuple[str, Callable[[LoadedModel, str], ModelFil
 
 
 TL_STAGE_SEQUENCE = [stage_id for stage_id, _stage_label in STAGE_SPECS]
-TL_STAGE_LABELS = {
-    "embeddings": "EMB",
-    "attn_out": "ATTN",
-    "resid_after_attn": "RESID",
-    "mlp_out": "MLP",
-    "resid_after_mlp": "RESID",
-}
 PARALLEL_TL_STAGE_SEQUENCE = ["embeddings", "attn_out", "mlp_out", "resid_after_mlp"]
 SEQUENTIAL_LAYER_STAGE_HOOKS = {
     "attn_out": "hook_attn_out",
@@ -151,7 +139,6 @@ class TransformerLensModel(ModelFile):
                 )
 
             tokens_display = [self._display_token(token_id) for token_id in token_ids]
-            steps = self._build_steps_from_cache(cache=cache, positions=full_positions)
             target_position = len(token_ids) - 1
             stages = self._stages_from_cache(cache)
 
@@ -181,7 +168,6 @@ class TransformerLensModel(ModelFile):
                 attentions=self._attentions_from_cache(cache) if include_attention else None,
                 layer_logits=layer_logits,
                 layer_top_tokens=layer_top_tokens,
-                steps=steps,
             )
 
     def compute_metrics(self, activations: Activations) -> RunMetrics:
@@ -313,74 +299,6 @@ class TransformerLensModel(ModelFile):
             attentions[layer_index] = tensor[0]
         return attentions
 
-    def _build_steps_from_cache(self, cache: dict[str, torch.Tensor], positions: list[int]) -> list[FlowStep]:
-        model_info = self.model_info()
-        position_tensor = torch.tensor(positions, dtype=torch.long)
-        steps: list[FlowStep] = []
-        step_index = 0
-
-        embedding = cache.get("hook_embed")
-        if embedding is None:
-            raise RuntimeError(f"Missing hook_embed in cache for {self.model_id}")
-        steps.append(
-            self._build_step(
-                step_index=step_index,
-                layer_index=-1,
-                stage_id="embeddings",
-                tensor=embedding,
-                positions=position_tensor,
-            )
-        )
-        step_index += 1
-
-        layer_stage_hooks = self._layer_stage_hooks()
-        for layer_index in range(model_info.layer_count):
-            for stage_id in model_info.stage_sequence:
-                if stage_id == "embeddings":
-                    continue
-                hook_name = f"blocks.{layer_index}.{layer_stage_hooks[stage_id]}"
-                tensor = cache.get(hook_name)
-                if tensor is None:
-                    raise RuntimeError(f"Missing {hook_name} in cache for {self.model_id}")
-                steps.append(
-                    self._build_step(
-                        step_index=step_index,
-                        layer_index=layer_index,
-                        stage_id=stage_id,
-                        tensor=tensor,
-                        positions=position_tensor,
-                    )
-                )
-                step_index += 1
-
-        return steps
-
-    def _build_step(
-        self,
-        step_index: int,
-        layer_index: int,
-        stage_id: str,
-        tensor: torch.Tensor,
-        positions: torch.Tensor,
-    ) -> FlowStep:
-        if tensor.ndim != 3:
-            raise RuntimeError(f"Expected [batch, seq, hidden] tensor for {stage_id}, got {tuple(tensor.shape)}")
-
-        field = tensor[0].detach().float().cpu().index_select(0, positions)
-        scale = signed_scale(field)
-        return FlowStep(
-            step_index=step_index,
-            layer_index=layer_index,
-            stage_id=stage_id,
-            stage_label=TL_STAGE_LABELS[stage_id],
-            rows=int(field.shape[0]),
-            cols=int(field.shape[1]),
-            scale=round(scale, 6),
-            encoded_field=encode_signed_field(field, scale),
-        )
-
-
-
     def _project_hidden_to_logits(self, hidden: torch.Tensor) -> torch.Tensor:
         config = self._model.cfg
         return simple_logit_lens(
@@ -410,4 +328,3 @@ class TransformerLensModel(ModelFile):
         if self._spec.parallel_attn_mlp:
             return PARALLEL_LAYER_STAGE_HOOKS
         return SEQUENTIAL_LAYER_STAGE_HOOKS
-

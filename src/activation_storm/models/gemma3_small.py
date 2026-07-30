@@ -17,12 +17,11 @@ from ..activations import Activations
 from ..metrics import compute_metrics as run_metrics
 from ..capture import (
     STAGE_SPECS,
-    build_flow_steps,
     build_stage_hooks,
     top_logit_tokens,
 )
 from ..loaded_model import LoadedModel
-from ..types import FlowStep, ModelInfo, RunMetrics, TopToken
+from ..types import ModelInfo, RunMetrics, TopToken
 from .base import DEFAULT_PROMPTS, ModelFile, simple_logit_lens
 
 
@@ -111,7 +110,6 @@ class Gemma3SmallModel(ModelFile):
 
             token_ids = input_ids[0, :sequence_length].detach().cpu().tolist()
             tokens = [self._display_token(token_id) for token_id in token_ids]
-            positions_tensor = torch.tensor(full_positions, dtype=torch.long)
             sink: dict[int, dict[str, torch.Tensor]] = {}
 
             handles = build_stage_hooks(self._embedding_module(), self._layers(), sink)
@@ -127,12 +125,6 @@ class Gemma3SmallModel(ModelFile):
                 for handle in handles:
                     handle.remove()
 
-            steps = build_flow_steps(
-                sink=sink,
-                positions=positions_tensor,
-                hidden_width=self._model_info.layer_width,
-                step_factory=FlowStep,
-            )
             target_position = sequence_length - 1
             target_token_id = int(input_ids[0, target_position].item())
             stages = _drop_batch(sink)
@@ -163,7 +155,6 @@ class Gemma3SmallModel(ModelFile):
                 attentions=self._attentions_by_layer(outputs.attentions) if include_attention else None,
                 layer_logits=layer_logits,
                 layer_top_tokens=layer_top_tokens,
-                steps=steps,
             )
 
     def compute_metrics(self, activations: Activations) -> RunMetrics:

@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import base64
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
+import torch
+
 from activation_storm.activations import Activations
-from activation_storm.api import ActivationStormApp
+from activation_storm.api import ActivationStormApp, build_flow_steps
 from activation_storm.types import (
-    FlowStep,
     LayerNumbers,
     ModelInfo,
     RunMetrics,
@@ -16,27 +18,12 @@ from activation_storm.types import (
 )
 
 
-FAKE_STEPS = [
-    FlowStep(
-        step_index=0,
-        layer_index=-1,
-        stage_id='embeddings',
-        stage_label='EMB',
-        rows=1,
-        cols=4,
-        scale=1.0,
-        encoded_field='AAAA',
-    ),
-    FlowStep(
-        step_index=1,
-        layer_index=0,
-        stage_id='attn_out',
-        stage_label='ATTN',
-        rows=1,
-        cols=4,
-        scale=1.0,
-        encoded_field='AAAA',
-    ),
+FULL_STAGE_SEQUENCE = [
+    'embeddings',
+    'attn_out',
+    'resid_after_attn',
+    'mlp_out',
+    'resid_after_mlp',
 ]
 
 
@@ -56,7 +43,7 @@ class FakeAdapter:
             label='Fake',
             layer_count=2,
             layer_width=4,
-            stage_sequence=['embeddings', 'attn_out', 'resid_after_attn', 'mlp_out', 'resid_after_mlp'],
+            stage_sequence=FULL_STAGE_SEQUENCE,
             prompt_mode='base',
             default_prompt='The capital of France is',
         )
@@ -83,9 +70,22 @@ class FakeAdapter:
             target_position=1,
             target_token='hello',
             target_token_id=42,
-            stages={},
+            stages={
+                -1: {'embeddings': torch.tensor([[-1.0, 0.0, 1.0, 0.5]])},
+                0: {
+                    'attn_out': torch.ones(1, 4),
+                    'resid_after_attn': torch.ones(1, 4) * 2,
+                    'mlp_out': torch.ones(1, 4) * 3,
+                    'resid_after_mlp': torch.ones(1, 4) * 4,
+                },
+                1: {
+                    'attn_out': torch.ones(1, 4) * 5,
+                    'resid_after_attn': torch.ones(1, 4) * 6,
+                    'mlp_out': torch.ones(1, 4) * 7,
+                    'resid_after_mlp': torch.ones(1, 4) * 8,
+                },
+            },
             attentions={} if include_attention else None,
-            steps=list(FAKE_STEPS),
         )
 
     def compute_metrics(self, activations: Activations) -> RunMetrics:
@@ -264,6 +264,71 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result['group_a']['run_count'], 2)
         self.assertIn('layer_variance', result['group_a']['metric_trends'])
         self.assertIn('metric_catalog', result)
+
+
+class PictureBuilderTests(unittest.TestCase):
+    def activations(self, stage_sequence):
+        stages = {
+            -1: {'embeddings': torch.tensor([[-1.0, 0.0, 1.0]])},
+            0: {
+                'attn_out': torch.ones(1, 3),
+                'resid_after_attn': torch.ones(1, 3) * 2,
+                'mlp_out': torch.ones(1, 3) * 3,
+                'resid_after_mlp': torch.ones(1, 3) * 4,
+            },
+            1: {
+                'attn_out': torch.ones(1, 3) * 5,
+                'resid_after_attn': torch.ones(1, 3) * 6,
+                'mlp_out': torch.ones(1, 3) * 7,
+                'resid_after_mlp': torch.ones(1, 3) * 8,
+            },
+        }
+        return Activations(
+            model=ModelInfo(
+                id='tl:fake',
+                label='Fake',
+                layer_count=2,
+                layer_width=3,
+                stage_sequence=stage_sequence,
+            ),
+            prompt='hello',
+            rendered_prompt='hello',
+            tokens=['hello'],
+            token_ids=[1],
+            prompt_token_mask=[True],
+            positions=[0],
+            target_position=0,
+            target_token='hello',
+            target_token_id=1,
+            stages=stages,
+        )
+
+    def test_full_sequence_keeps_stage_order_labels_and_picture_bytes(self):
+        steps = build_flow_steps(self.activations(FULL_STAGE_SEQUENCE))
+
+        self.assertEqual(
+            [step.stage_id for step in steps],
+            ['embeddings', *FULL_STAGE_SEQUENCE[1:], *FULL_STAGE_SEQUENCE[1:]],
+        )
+        self.assertEqual(
+            [step.stage_label for step in steps[:5]],
+            ['EMB', 'ATTN', 'RESID', 'MLP', 'RESID'],
+        )
+        self.assertEqual([step.step_index for step in steps], list(range(9)))
+        self.assertEqual((steps[0].layer_index, steps[1].layer_index), (-1, 0))
+        self.assertEqual((steps[0].rows, steps[0].cols), (1, 3))
+        self.assertEqual(list(base64.b64decode(steps[0].encoded_field)), [0, 128, 255])
+
+    def test_pythia_sequence_has_four_steps_per_layer_without_a_fake_stage(self):
+        sequence = ['embeddings', 'attn_out', 'mlp_out', 'resid_after_mlp']
+        steps = build_flow_steps(self.activations(sequence))
+
+        self.assertEqual(len(steps), 1 + (2 * 3))
+        self.assertNotIn('resid_after_attn', [step.stage_id for step in steps])
+        self.assertEqual(
+            [step.stage_id for step in steps[1:4]],
+            ['attn_out', 'mlp_out', 'resid_after_mlp'],
+        )
 
 
 if __name__ == '__main__':

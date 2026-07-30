@@ -33,7 +33,6 @@ class Activations:
         attentions: dict[int, torch.Tensor] | None = None,
         layer_logits: dict[int, torch.Tensor] | None = None,
         layer_top_tokens: dict[int, list[TopToken]] | None = None,
-        steps: list[FlowStep] | None = None,
     ) -> None:
         self.model = model
         self.prompt = prompt
@@ -49,10 +48,6 @@ class Activations:
         self._attentions = attentions
         self._layer_logits = layer_logits
         self._layer_top_tokens = layer_top_tokens or {}
-        # Temporary. The small pictures the browser draws are built during the
-        # run for now; they move out to the web layer in a later phase, at which
-        # point this field goes away.
-        self.steps = steps if steps is not None else []
 
     def stage(self, layer: int, name: str) -> torch.Tensor:
         """One stage of one layer, shaped [tokens, width]."""
@@ -121,7 +116,11 @@ class Activations:
         positions = torch.tensor(self.positions, dtype=torch.long)
         return values.detach().float().cpu().index_select(0, positions)
 
-    def flow_result(self, layer_analysis: list[LayerAnalysis] | None = None) -> FlowAnalysisResult:
+    def flow_result(
+        self,
+        steps: list[FlowStep],
+        layer_analysis: list[LayerAnalysis] | None = None,
+    ) -> FlowAnalysisResult:
         """The shape the web layer and the log writer still expect."""
         return FlowAnalysisResult(
             model=self.model,
@@ -129,7 +128,7 @@ class Activations:
             hidden_width=self.model.layer_width,
             token_limit=len(self.tokens),
             token_limit_applied=False,
-            steps=self.steps,
+            steps=steps,
             visible_token_mask=self.prompt_token_mask,
             target_position=self.target_position,
             target_token_id=self.target_token_id,
@@ -143,4 +142,3 @@ class Activations:
         self._attentions = None
         self._layer_logits = None
         self._layer_top_tokens = {}
-        self.steps = []
