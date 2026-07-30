@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import mimetypes
 import traceback
 from http import HTTPStatus
@@ -96,12 +97,23 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
         return
 
     def _send_json(self, status: HTTPStatus, payload: dict) -> None:
-        body = json.dumps(payload).encode("utf-8")
+        body = json.dumps(_json_safe(payload), allow_nan=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+
+def _json_safe(value):
+    """Turn unavailable metric values into JSON null at the HTTP boundary."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 def static_target(static_dir: Path, path: str) -> Path | None:

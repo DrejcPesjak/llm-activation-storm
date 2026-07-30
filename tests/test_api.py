@@ -18,7 +18,11 @@ from activation_storm import running
 from activation_storm.activations import Activations
 from activation_storm.loaded_model import LoadedModel
 from activation_storm.web.routes import ActivationStormApp, build_flow_steps
-from activation_storm.web.server import ActivationStormHandler, static_target
+from activation_storm.web.server import (
+    ActivationStormHandler,
+    _json_safe,
+    static_target,
+)
 from activation_storm.types import (
     ModelInfo,
     TopToken,
@@ -539,6 +543,21 @@ class PictureBuilderTests(unittest.TestCase):
 
 
 class ServerSafetyTests(unittest.TestCase):
+    def test_unavailable_metrics_become_standard_json_nulls(self):
+        payload = {
+            'layers': [
+                {'metrics': {'missing': float('nan'), 'overflow': float('inf')}}
+            ],
+        }
+
+        safe = _json_safe(payload)
+        encoded = json.dumps(safe, allow_nan=False)
+
+        self.assertEqual(
+            json.loads(encoded)['layers'][0]['metrics'],
+            {'missing': None, 'overflow': None},
+        )
+
     def test_static_paths_cannot_escape_to_a_sibling_with_the_same_prefix(self):
         with tempfile.TemporaryDirectory() as tempdir:
             parent = Path(tempdir)
