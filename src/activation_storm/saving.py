@@ -201,11 +201,23 @@ def _write_activations(activations, path: Path, *, save_attention: bool) -> None
 
 
 def _as_float16(tensor):
-    """Works on a torch tensor without this file knowing what torch is."""
+    """Works on a torch tensor without this file knowing what torch is.
+
+    The cast to half happens while the values are still a tensor, and before
+    they are moved off the GPU. Both parts matter: models run in bfloat16, which
+    numpy cannot represent at all, and halving first means half as much to copy
+    across.
+    """
     import numpy
 
     if hasattr(tensor, "detach"):
-        tensor = tensor.detach().cpu().numpy()
+        tensor = tensor.detach()
+    if hasattr(tensor, "half"):
+        tensor = tensor.half()
+    if hasattr(tensor, "cpu"):
+        tensor = tensor.cpu()
+    if hasattr(tensor, "numpy"):
+        tensor = tensor.numpy()
     return numpy.asarray(tensor).astype(numpy.float16, copy=False)
 
 

@@ -63,6 +63,63 @@ def make_record(
     }
 
 
+def make_version_2_record(
+    *,
+    timestamp: str,
+    model_name: str,
+    model_label: str,
+    prompt: str,
+    values: list[float],
+    run_id: str = "run_2026-04-06_10-00-00_abc123",
+    source: str = "gui",
+    batch_id: str | None = None,
+) -> dict:
+    """The same run as make_record above, written the way it is written today."""
+    return {
+        "format_version": 2,
+        "run_id": run_id,
+        "timestamp": timestamp,
+        "source": source,
+        "batch_id": batch_id,
+        "model": {
+            "name": model_name,
+            "label": model_label,
+            "source": model_name.split(":", 1)[0],
+            "layer_count": len(values),
+            "layer_width": 4,
+            "stage_names": ["embeddings", "resid_after_mlp"],
+            "prompt_style": "base",
+        },
+        "prompt": {
+            "text": prompt,
+            "rendered": prompt,
+            "tokens": ["hello"],
+            "prompt_token_mask": [True],
+            "target_position": 0,
+            "target_token": "hello",
+            "target_token_id": 1,
+        },
+        "layers": [
+            {
+                "layer": index,
+                "metrics": {
+                    "layer_variance": value,
+                    "kurtosis": value + 1,
+                    "top_energy_share": value + 2,
+                    "participation_ratio": value + 3,
+                    "mean_entropy": value + 4,
+                    "sink_mass": value + 5,
+                    "sink_head_ratio": value + 6,
+                    "logit_shift_rms": value + 7,
+                },
+                "top_tokens": [],
+            }
+            for index, value in enumerate(values)
+        ],
+        "activations_file": None,
+    }
+
+
 class MetricListTests(unittest.TestCase):
     def test_the_compare_page_lists_the_same_metrics_that_get_measured(self):
         """Two hand-written lists that must not drift apart.
@@ -166,6 +223,47 @@ class CrossInspectTests(unittest.TestCase):
         self.assertEqual(series[0]["std"], 1.0)
         self.assertEqual(result["group_a"]["metric_summaries"]["layer_variance"]["final_value"], 4.0)
 
+    def test_the_same_run_in_either_format_gives_the_same_numbers(self):
+        """The one test that says the format change moved nothing on the page.
+
+        The same values written the old way and the new way have to come out
+        the other end identical, or every saved run silently shifted.
+        """
+        values = [1.0, 2.5, 4.0]
+        old = make_record(
+            timestamp="2026-04-06T10:00:00",
+            model_id="gpt2-small",
+            model_label="GPT-2 Small",
+            prompt="Same prompt",
+            values=values,
+        )
+        new = make_version_2_record(
+            timestamp="2026-04-06T10:00:00",
+            model_name="tl:gpt2-small",
+            model_label="GPT-2 Small",
+            prompt="Same prompt",
+            values=values,
+        )
+        self.write_records("metrics_2026-04-06_10-00.jsonl", [old, new])
+
+        runs = self.store.list_runs()
+        self.assertEqual(len(runs), 2)
+        # the old bare id gained a prefix, so both are the same model
+        self.assertEqual({run.model_id for run in runs}, {"tl:gpt2-small"})
+
+        trends = {}
+        for run in runs:
+            result = self.store.analyze(
+                {"mode": "aggregate_selected", "run_ids": [run.run_id]}
+            )
+            trends[run.run_id] = result["group_a"]["metric_trends"]
+
+        first, second = trends.values()
+        self.assertEqual(first, second)
+        # and the values are real, not two matching sets of nothing
+        self.assertEqual(first["layer_variance"][0]["mean"], 1.0)
+        self.assertEqual(first["layer_variance"][-1]["mean"], 4.0)
+
     def test_a_run_written_before_a_metric_existed_does_not_break_the_average(self):
         """Old and new runs sit in the same folder, so missing keys are normal."""
         complete = make_record(
@@ -201,6 +299,41 @@ class CrossInspectTests(unittest.TestCase):
         self.assertEqual(result["group_a"]["metric_trends"]["layer_variance"][0]["mean"], 2.0)
         # the one only the newer run has comes from that run alone, not zero
         self.assertEqual(result["group_a"]["metric_trends"]["mean_entropy"][0]["mean"], 5.0)
+
+    def test_the_page_can_tell_which_batch_a_run_came_from(self):
+        """The browser cannot see the files, so grouping has to travel in the
+        JSON. This is what the batch filter will be built on."""
+        self.write_records(
+            "metrics_2026-04-06_10-00.jsonl",
+            [
+                make_version_2_record(
+                    timestamp="2026-04-06T10:00:00",
+                    model_name="tl:gpt2-small",
+                    model_label="GPT-2 Small",
+                    prompt="from a batch",
+                    values=[1.0, 2.0],
+                    run_id="run_a",
+                    source="batch",
+                    batch_id="sweep-1",
+                ),
+                make_version_2_record(
+                    timestamp="2026-04-06T10:01:00",
+                    model_name="tl:gpt2-small",
+                    model_label="GPT-2 Small",
+                    prompt="from the browser",
+                    values=[1.0, 2.0],
+                    run_id="run_b",
+                ),
+            ],
+        )
+
+        by_id = {run.run_id: run for run in self.store.list_runs()}
+
+        self.assertEqual(by_id["run_a"].source, "batch")
+        self.assertEqual(by_id["run_a"].batch_id, "sweep-1")
+        self.assertEqual(by_id["run_b"].source, "gui")
+        self.assertIsNone(by_id["run_b"].batch_id)
+        self.assertEqual(by_id["run_a"].to_dict()["batch_id"], "sweep-1")
 
     def test_compare_groups_aligns_relative_depth_and_computes_delta(self):
         self.write_records(

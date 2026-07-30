@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "activation-storm"
+version = "0.1.0"
+description = "Look at what happens inside a language model, layer by layer."
+requires-python = ">=3.10"
+
+# Dependencies are deliberately not listed here. Installing torch and
+# transformers is a decision about CUDA versions that belongs to whoever is
+# setting the machine up, not to this file. Install this with --no-deps into an
+# environment that already has them.
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+activation_storm = ["static/*"]

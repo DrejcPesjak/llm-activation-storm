@@ -28,6 +28,7 @@ Setup:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install torch accelerate transformer-lens
+pip install -e . --no-deps      # so `import activation_storm` works anywhere
 ```
 
 Run:
@@ -41,6 +42,43 @@ Then open `http://127.0.0.1:8000`.
 Notes:
 - this visualizes activations only, not weights
 - practical prompt length is still limited by model context and available memory
+
+## From Python
+
+The same thing from a script or a notebook, with finer control. The web page
+cannot hand you a tensor; this can.
+
+```python
+import activation_storm as storm
+
+storm.list_models()                        # loads nothing
+storm.load_model("tl:gpt2-small")          # slow, once, when you say so
+
+acts = storm.run_prompt("The capital of France is")
+acts.residual(5)                           # a real tensor, do your own maths
+acts.attention(5)
+acts.tokens
+
+numbers = storm.compute_metrics(acts)
+storm.save_run(numbers, log_dir="logs")               # just the numbers
+storm.save_run(numbers, log_dir="logs",
+               activations=acts)                      # numbers and tensors
+
+acts.release()
+storm.unload_model()
+```
+
+Or, when you only want the numbers:
+
+```python
+numbers = storm.analyze("tl:gpt2-small", "The capital of France is", log=True)
+```
+
+Saved runs read back with `storm.read_runs("logs")`, which needs no model and no
+torch — the same call the compare page uses.
+
+Raw activations are written as `.npz` in float16 and are large: roughly 13 MB
+per prompt for a 3B model on a short prompt, so it is never the default.
 
 ## Cross-Inspect
 

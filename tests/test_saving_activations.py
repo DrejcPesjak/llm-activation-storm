@@ -177,6 +177,53 @@ class RealTensorTests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
+    def test_the_dtype_models_actually_run_in_can_be_saved(self):
+        """Models load in bfloat16, which numpy cannot represent at all.
+
+        Every other test here uses float32, so all of them passed while saving a
+        real run raised TypeError. Only running a real model found it.
+        """
+        import torch
+
+        from activation_storm.activations import Activations
+        from activation_storm.types import ModelInfo
+
+        activations = Activations(
+            model=ModelInfo(
+                id="tl:fake",
+                label="Fake",
+                layer_count=1,
+                layer_width=4,
+                stage_sequence=["embeddings", "resid_after_mlp"],
+            ),
+            prompt="hi",
+            rendered_prompt="hi",
+            tokens=["h", "i"],
+            token_ids=[0, 1],
+            prompt_token_mask=[True, True],
+            positions=[0, 1],
+            target_position=1,
+            target_token="i",
+            target_token_id=1,
+            stages={
+                -1: {"embeddings": torch.rand(2, 4, dtype=torch.bfloat16)},
+                0: {"resid_after_mlp": torch.rand(2, 4, dtype=torch.bfloat16)},
+            },
+            attentions={0: torch.rand(2, 2, 2, dtype=torch.bfloat16)},
+        )
+
+        path = save_run(
+            fake_run(),
+            log_dir=self.log_dir,
+            activations=activations,
+            save_attention=True,
+        )
+
+        record = json.loads(path.read_text(encoding="utf-8").strip())
+        with numpy.load(self.log_dir / record["activations_file"]) as data:
+            self.assertEqual(sorted(data.files), ["L00.attention", "L00.resid_after_mlp", "embeddings"])
+            self.assertEqual(data["embeddings"].dtype, numpy.float16)
+
     def test_a_real_activations_object_can_be_saved(self):
         import torch
 
