@@ -38,16 +38,36 @@ def _stats(attention: torch.Tensor) -> tuple[float, float, float]:
     return stats
 
 
-@metric(name="mean_entropy", group="attention", label="Mean Entropy", needs="attention")
+@metric(
+    name="mean_entropy",
+    group="attention",
+    label="Mean Entropy",
+    needs="attention",
+    description="How spread out attention is across source tokens, averaged over heads and query positions.",
+)
 def mean_entropy(attention: torch.Tensor) -> float:
     return _stats(attention)[0]
 
 
-@metric(name="sink_mass", group="attention", label="Sink Mass", needs="attention")
+@metric(
+    name="sink_mass",
+    group="attention",
+    label="Sink Mass",
+    needs="attention",
+    description="How much attention flows into the first token on average, a common sink location.",
+)
 def sink_mass(attention: torch.Tensor) -> float:
     return _stats(attention)[1]
 
 
-@metric(name="sink_head_ratio", group="attention", label="Sink Heads", needs="attention")
+@metric(
+    name="sink_head_ratio",
+    group="attention",
+    label="Sink Heads",
+    needs="attention",
+    unit="percent",
+    decimals=1,
+    description="Percent of attention rows whose top target is the first token.",
+)
 def sink_head_ratio(attention: torch.Tensor) -> float:
     return _stats(attention)[2]

@@ -13,6 +13,7 @@ from .registry import metric
     group="contribution",
     label="Logit Shift RMS",
     needs="logits_pair",
+    description="How much this layer moves the next-token prediction compared with the layer before it.",
 )
 def logit_shift_rms(current: torch.Tensor, previous: torch.Tensor) -> float:
     """How much this layer moved the prediction."""

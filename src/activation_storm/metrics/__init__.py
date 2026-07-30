@@ -20,6 +20,7 @@ from __future__ import annotations
 from . import activation, attention, contribution  # noqa: F401
 from .custom import load_custom_metrics
 from .registry import (  # noqa: F401
+    GROUP_LABELS,
     MetricInfo,
     compute_metrics,
     list_metrics,

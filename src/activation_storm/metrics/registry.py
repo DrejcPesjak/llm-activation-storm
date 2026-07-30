@@ -27,6 +27,11 @@ NEEDS = {
 # The panels the numbers are shown in. The log file and the compare page both
 # read their metric list from here.
 GROUPS = ("activation", "attention", "contribution")
+GROUP_LABELS = {
+    "activation": "Activation Metrics",
+    "attention": "Attention + Sink",
+    "contribution": "Depth Utilization",
+}
 
 # A metric name becomes a key in a JSON file and a heading on a page, so it has
 # to stay plain.
@@ -39,16 +44,35 @@ class MetricInfo:
     group: str
     label: str
     needs: str
+    unit: str
+    decimals: int
+    description: str
     function: Callable[..., float]
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "group": self.group, "label": self.label}
+        return {
+            "name": self.name,
+            "group": self.group,
+            "label": self.label,
+            "unit": self.unit,
+            "decimals": self.decimals,
+            "description": self.description,
+        }
 
 
 _REGISTRY: dict[str, MetricInfo] = {}
 
 
-def metric(*, name: str, group: str, label: str, needs: str):
+def metric(
+    *,
+    name: str,
+    group: str,
+    label: str,
+    needs: str,
+    unit: str = "",
+    decimals: int = 2,
+    description: str = "",
+):
     """Register one metric.
 
     The function is handed exactly what it asked for in `needs`, and returns one
@@ -58,6 +82,10 @@ def metric(*, name: str, group: str, label: str, needs: str):
         raise ValueError(f"Metric {name!r} asks for {needs!r}; expected one of {sorted(NEEDS)}.")
     if group not in GROUPS:
         raise ValueError(f"Metric {name!r} is in group {group!r}; expected one of {GROUPS}.")
+    if unit not in ("", "percent"):
+        raise ValueError(f"Metric {name!r} has unit {unit!r}; expected '' or 'percent'.")
+    if not isinstance(decimals, int) or decimals < 0:
+        raise ValueError(f"Metric {name!r} decimals must be a non-negative integer.")
 
     if not NAME_SHAPE.fullmatch(name):
         raise ValueError(
@@ -70,7 +98,14 @@ def metric(*, name: str, group: str, label: str, needs: str):
         if name in _REGISTRY:
             raise ValueError(f"Two metrics are both called {name!r}.")
         _REGISTRY[name] = MetricInfo(
-            name=name, group=group, label=label, needs=needs, function=function
+            name=name,
+            group=group,
+            label=label,
+            needs=needs,
+            unit=unit,
+            decimals=decimals,
+            description=description,
+            function=function,
         )
         return function
 

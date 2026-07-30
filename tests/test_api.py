@@ -184,6 +184,54 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(self.fake_adapter.include_attention_calls), 1)
         self.assertEqual(len(self.fake_adapter.include_logits_calls), 1)
 
+    def test_metric_catalog_matches_the_registry_display_hints(self):
+        from activation_storm.metrics import list_metrics
+
+        payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        catalog_metrics = [
+            metric
+            for group in payload['metric_catalog']
+            for metric in group['metrics']
+        ]
+
+        self.assertEqual(
+            [metric['name'] for metric in catalog_metrics],
+            [info.name for info in list_metrics()],
+        )
+        top_energy = next(
+            metric for metric in catalog_metrics if metric['name'] == 'top_energy_share'
+        )
+        self.assertEqual(top_energy['unit'], 'percent')
+        self.assertEqual(top_energy['decimals'], 1)
+        self.assertTrue(top_energy['description'])
+
+    def test_a_metric_registered_at_startup_appears_in_the_response_catalog(self):
+        from activation_storm.metrics.registry import _REGISTRY, metric
+
+        try:
+            @metric(
+                name='browser_metric',
+                group='activation',
+                label='Browser Metric',
+                needs='residual',
+                unit='percent',
+                decimals=3,
+                description='Registered only for this test.',
+            )
+            def browser_metric(residual):
+                return 0.5
+
+            payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+            item = next(
+                item
+                for group in payload['metric_catalog']
+                for item in group['metrics']
+                if item['name'] == 'browser_metric'
+            )
+            self.assertEqual((item['unit'], item['decimals']), ('percent', 3))
+        finally:
+            _REGISTRY.pop('browser_metric', None)
+
     def test_analyze_saves_the_run_when_logging_is_enabled(self):
         app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
 

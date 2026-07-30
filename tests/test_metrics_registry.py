@@ -81,6 +81,9 @@ class RegistryShapeTests(unittest.TestCase):
             with self.subTest(metric=info.name):
                 self.assertIn(info.group, GROUPS)
                 self.assertIn(info.needs, NEEDS)
+                self.assertIn(info.unit, ("", "percent"))
+                self.assertGreaterEqual(info.decimals, 0)
+                self.assertTrue(info.description)
 
     def test_what_is_needed_is_known_before_running(self):
         self.assertTrue(needs_attention())
@@ -183,6 +186,26 @@ class RegistrationLimitTests(unittest.TestCase):
             @register_metric(name="kurtosis", group="nowhere", label="K", needs="residual")
             def _unused(residual):
                 return 0.0
+
+    def test_an_unknown_unit_or_invalid_precision_is_refused(self):
+        from activation_storm.metrics.registry import metric as register_metric
+
+        with self.assertRaises(ValueError):
+            register_metric(
+                name="my_sparsity",
+                group="activation",
+                label="My Sparsity",
+                needs="residual",
+                unit="pixels",
+            )
+        with self.assertRaises(ValueError):
+            register_metric(
+                name="my_sparsity",
+                group="activation",
+                label="My Sparsity",
+                needs="residual",
+                decimals=-1,
+            )
 
 
 class SharedAttentionPassTests(unittest.TestCase):

@@ -25,10 +25,13 @@ const elements = {
   logitsMeta: document.getElementById("logits-meta"),
   logitsList: document.getElementById("logits-list"),
   metricsMeta: document.getElementById("metrics-meta"),
+  metricsTitle: document.getElementById("metrics-title"),
   metricsGrid: document.getElementById("metrics-grid"),
   attentionMeta: document.getElementById("attention-meta"),
+  attentionTitle: document.getElementById("attention-title"),
   attentionGrid: document.getElementById("attention-grid"),
   depthMeta: document.getElementById("depth-meta"),
+  depthTitle: document.getElementById("depth-title"),
   depthList: document.getElementById("depth-list"),
   trendMeta: document.getElementById("trend-meta"),
   metricTrends: document.getElementById("metric-trends"),
@@ -318,6 +321,34 @@ function formatMetricValue(value, decimals = 2, suffix = "") {
   return `${Number(value).toFixed(decimals)}${suffix}`;
 }
 
+function metricGroup(name) {
+  return state.payload?.metric_catalog?.find((group) => group.group === name) || null;
+}
+
+function metricSpecs() {
+  return (state.payload?.metric_catalog || []).flatMap((group) => group.metrics || []);
+}
+
+function metricMultiplier(spec) {
+  return spec?.unit === "percent" ? 100 : 1;
+}
+
+function metricSuffix(spec) {
+  return spec?.unit === "percent" ? "%" : "";
+}
+
+function displayMetricValue(value, spec) {
+  return value == null ? value : value * metricMultiplier(spec);
+}
+
+function formatRegisteredMetric(value, spec) {
+  return formatMetricValue(
+    displayMetricValue(value, spec),
+    spec?.decimals ?? 2,
+    metricSuffix(spec),
+  );
+}
+
 function renderMetricGrid(container, metrics, specs, emptyText) {
   container.innerHTML = "";
   if (!metrics) {
@@ -349,7 +380,7 @@ function renderMetricGrid(container, metrics, specs, emptyText) {
 
     const value = document.createElement("span");
     value.className = "metric-value";
-    value.textContent = formatMetricValue(metrics[spec.key], spec.decimals, spec.suffix || "");
+    value.textContent = formatRegisteredMetric(metrics[spec.name], spec);
 
     labelRow.appendChild(label);
     labelRow.appendChild(info);
@@ -359,9 +390,9 @@ function renderMetricGrid(container, metrics, specs, emptyText) {
   });
 }
 
-function renderDepthList(container, entries, activeLayerIndex) {
+function renderDepthList(container, entries, activeLayerIndex, spec) {
   container.innerHTML = "";
-  if (!entries?.length) {
+  if (!entries?.length || !spec) {
     const empty = document.createElement("div");
     empty.className = "logit-empty";
     empty.textContent = "Run a prompt to inspect layer contribution shifts.";
@@ -369,21 +400,24 @@ function renderDepthList(container, entries, activeLayerIndex) {
     return;
   }
 
-  const maxValue = Math.max(...entries.map((entry) => entry.metrics.logit_shift_rms), 1e-6);
+  const values = entries.map((entry) => entry.metrics[spec.name]);
+  const finiteValues = values.filter((value) => Number.isFinite(value));
+  const maxValue = Math.max(...finiteValues, 1e-6);
   entries.forEach((entry) => {
+    const metricValue = entry.metrics[spec.name];
     const row = document.createElement("div");
     row.className = `depth-row${entry.layer === activeLayerIndex ? " active" : ""}`;
 
     const value = document.createElement("span");
     value.className = "depth-value";
-    value.textContent = formatMetricValue(entry.metrics.logit_shift_rms);
+    value.textContent = formatRegisteredMetric(metricValue, spec);
 
     const barWrap = document.createElement("div");
     barWrap.className = "depth-bar-wrap";
 
     const bar = document.createElement("div");
     bar.className = "depth-bar";
-    bar.style.height = `${(entry.metrics.logit_shift_rms / maxValue) * 100}%`;
+    bar.style.height = `${Number.isFinite(metricValue) ? (metricValue / maxValue) * 100 : 0}%`;
     barWrap.appendChild(bar);
 
     const label = document.createElement("span");
@@ -397,26 +431,13 @@ function renderDepthList(container, entries, activeLayerIndex) {
   });
 }
 
-function metricTrendSpecs() {
-  return [
-    { group: "activation_metrics", key: "layer_variance", label: "Layer Variance", decimals: 2, description: "Residual variance across layers." },
-    { group: "activation_metrics", key: "kurtosis", label: "Kurtosis", decimals: 2, description: "Channel outlier concentration across layers." },
-    { group: "activation_metrics", key: "top_energy_share", label: "Top 1% Energy", decimals: 1, suffix: "%", multiplier: 100, description: "Top-channel energy share across layers." },
-    { group: "activation_metrics", key: "participation_ratio", label: "Participation", decimals: 2, description: "Effective spread of representation across layers." },
-    { group: "attention_metrics", key: "mean_entropy", label: "Mean Entropy", decimals: 2, description: "Attention spread across layers." },
-    { group: "attention_metrics", key: "sink_mass", label: "Sink Mass", decimals: 2, description: "Mass on the first token across layers." },
-    { group: "attention_metrics", key: "sink_head_ratio", label: "Sink Heads", decimals: 1, suffix: "%", multiplier: 100, description: "Share of sink-seeking rows across layers." },
-    { group: "contribution_metrics", key: "logit_shift_rms", label: "Logit Shift", decimals: 2, description: "Prediction-space movement across layers." },
-  ];
-}
-
 function extractMetricSeries(entries, spec) {
   return entries.map((entry) => {
-    const value = entry?.metrics?.[spec.key];
+    const value = entry?.metrics?.[spec.name];
     if (value == null || Number.isNaN(value)) {
       return Number.NaN;
     }
-    return spec.multiplier ? value * spec.multiplier : value;
+    return displayMetricValue(value, spec);
   });
 }
 
@@ -498,7 +519,7 @@ function renderMetricTrends(container, entries, activeLayerIndex) {
     return;
   }
 
-  metricTrendSpecs().forEach((spec) => {
+  metricSpecs().forEach((spec) => {
     const values = extractMetricSeries(entries, spec);
     const currentValue = activeLayerIndex >= 0 ? values[activeLayerIndex] : Number.NaN;
     const finiteValues = values.filter((value) => Number.isFinite(value));
@@ -529,7 +550,7 @@ function renderMetricTrends(container, entries, activeLayerIndex) {
 
     const current = document.createElement("span");
     current.className = "trend-current";
-    current.textContent = `L${String(activeLayerIndex + 1).padStart(2, "0")} ${formatMetricValue(currentValue, spec.decimals, spec.suffix || "")}`;
+    current.textContent = `L${String(activeLayerIndex + 1).padStart(2, "0")} ${formatMetricValue(currentValue, spec.decimals, metricSuffix(spec))}`;
 
     header.appendChild(titleRow);
     header.appendChild(current);
@@ -538,10 +559,14 @@ function renderMetricTrends(container, entries, activeLayerIndex) {
     axis.className = "trend-axis";
 
     const maxLabel = document.createElement("span");
-    maxLabel.textContent = formatMetricValue(Math.max(...finiteValues), spec.decimals, spec.suffix || "");
+    maxLabel.textContent = finiteValues.length
+      ? formatMetricValue(Math.max(...finiteValues), spec.decimals, metricSuffix(spec))
+      : "—";
 
     const minLabel = document.createElement("span");
-    minLabel.textContent = formatMetricValue(Math.min(...finiteValues), spec.decimals, spec.suffix || "");
+    minLabel.textContent = finiteValues.length
+      ? formatMetricValue(Math.min(...finiteValues), spec.decimals, metricSuffix(spec))
+      : "—";
 
     axis.appendChild(maxLabel);
     axis.appendChild(minLabel);
@@ -571,10 +596,21 @@ function renderAnalysisPanels() {
     elements.trendMeta.textContent = "Layer-by-layer metric shapes";
     renderMetricGrid(elements.metricsGrid, null, [], "Run a prompt to inspect activation metrics.");
     renderMetricGrid(elements.attentionGrid, null, [], "Run a prompt to inspect attention metrics.");
-    renderDepthList(elements.depthList, [], -1);
+    renderDepthList(elements.depthList, [], -1, null);
     renderMetricTrends(elements.metricTrends, [], -1);
     return;
   }
+
+  const activationGroup = metricGroup("activation");
+  const attentionGroup = metricGroup("attention");
+  const contributionGroup = metricGroup("contribution");
+  const contributionSpec = contributionGroup?.metrics?.[0] || null;
+  elements.metricsTitle.textContent = activationGroup?.label || "Activation Metrics";
+  elements.attentionTitle.textContent = attentionGroup?.label || "Attention Metrics";
+  elements.depthTitle.textContent = contributionGroup?.label || "Layer Contribution";
+  elements.depthMeta.textContent = contributionSpec
+    ? `${contributionSpec.label} by layer`
+    : "No contribution metric";
 
   const active = activeTexture();
   if (!active) {
@@ -582,7 +618,7 @@ function renderAnalysisPanels() {
     renderLogitList(elements.logitsList, [], "No LogitLens data available.");
     renderMetricGrid(elements.metricsGrid, null, [], "No activation metrics available.");
     renderMetricGrid(elements.attentionGrid, null, [], "No attention metrics available.");
-    renderDepthList(elements.depthList, state.layers || [], -1);
+    renderDepthList(elements.depthList, state.layers || [], -1, contributionSpec);
     renderMetricTrends(elements.metricTrends, state.layers || [], -1);
     return;
   }
@@ -602,42 +638,23 @@ function renderAnalysisPanels() {
   );
   elements.metricsMeta.textContent = `Layer ${layerIndex + 1}`;
   elements.attentionMeta.textContent = `Layer ${layerIndex + 1}`;
-  elements.depthMeta.textContent = `Current: Layer ${layerIndex + 1}`;
+  elements.depthMeta.textContent = contributionSpec
+    ? `${contributionSpec.label} • current: Layer ${layerIndex + 1}`
+    : `Current: Layer ${layerIndex + 1}`;
   elements.trendMeta.textContent = `Current marker: Layer ${layerIndex + 1}`;
   renderMetricGrid(
     elements.metricsGrid,
     layerEntry?.metrics,
-    [
-      { key: "layer_variance", label: "Layer Variance", decimals: 2, description: "How much the layer residual values vary overall, which is a simple depth-growth proxy." },
-      { key: "kurtosis", label: "Kurtosis", decimals: 2, description: "How uneven the channel magnitudes are, with higher values meaning stronger outlier channels." },
-      { key: "top_energy_share", label: "Top 1% Energy", decimals: 1, description: "How much of the layer energy sits in the strongest 1% of channels." },
-      { key: "participation_ratio", label: "Participation", decimals: 2, description: "Roughly how many dimensions are carrying meaningful signal here." },
-    ],
+    activationGroup?.metrics || [],
     state.layers.length ? "No activation metrics for the current layer." : "Computing activation metrics…",
   );
   renderMetricGrid(
     elements.attentionGrid,
     layerEntry?.metrics,
-    [
-      { key: "mean_entropy", label: "Mean Entropy", decimals: 2, description: "How spread out attention is across source tokens, averaged over heads and query positions." },
-      { key: "sink_mass", label: "Sink Mass", decimals: 2, description: "How much attention flows into the first token on average, a common sink location." },
-      { key: "sink_head_ratio", label: "Sink Heads", decimals: 1, description: "Percent of attention rows whose top target is the first token." },
-    ],
+    attentionGroup?.metrics || [],
     state.layers.length ? "No attention metrics for the current layer." : "Computing attention metrics…",
   );
-  if (layerEntry?.metrics) {
-    const energyCard = elements.metricsGrid.querySelectorAll(".metric-value")[2];
-    if (energyCard) {
-      energyCard.textContent = formatMetricValue(layerEntry.metrics.top_energy_share * 100, 1, "%");
-    }
-  }
-  if (layerEntry?.metrics) {
-    const attentionValues = elements.attentionGrid.querySelectorAll(".metric-value");
-    if (attentionValues[2]) {
-      attentionValues[2].textContent = formatMetricValue(layerEntry.metrics.sink_head_ratio * 100, 1, "%");
-    }
-  }
-  renderDepthList(elements.depthList, state.layers || [], layerIndex);
+  renderDepthList(elements.depthList, state.layers || [], layerIndex, contributionSpec);
   renderMetricTrends(elements.metricTrends, state.layers || [], layerIndex);
 }
 

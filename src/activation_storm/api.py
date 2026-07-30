@@ -14,7 +14,7 @@ import torch
 
 from .cross_inspect import CrossInspectStore
 from . import running
-from .metrics import needs_attention, needs_logits
+from .metrics import GROUP_LABELS, list_metrics, needs_attention, needs_logits
 from .saving import save_run
 from .types import FlowStep
 
@@ -68,6 +68,25 @@ def build_flow_steps(activations) -> list[FlowStep]:
     return steps
 
 
+def metric_catalog() -> list[dict]:
+    """Everything the run page needs to display every registered metric."""
+    catalog = []
+    for group, label in GROUP_LABELS.items():
+        metrics = [
+            {
+                "name": info.name,
+                "label": info.label,
+                "unit": info.unit,
+                "decimals": info.decimals,
+                "description": info.description,
+            }
+            for info in list_metrics()
+            if info.group == group
+        ]
+        catalog.append({"group": group, "label": label, "metrics": metrics})
+    return catalog
+
+
 class ActivationStormApp:
     def __init__(
         self,
@@ -110,6 +129,7 @@ class ActivationStormApp:
                 "target_token": activations.target_token,
                 "steps": [step.to_dict() for step in steps],
                 "layers": [layer.to_dict() for layer in run_metrics.layers],
+                "metric_catalog": metric_catalog(),
             }
         finally:
             activations.release()
