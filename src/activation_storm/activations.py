@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from .types import FlowAnalysisResult, FlowStep, LayerAnalysis, LogitToken, ModelInfo
+from .types import FlowAnalysisResult, FlowStep, LayerAnalysis, TopToken, ModelInfo
 
 
 class Activations:
@@ -32,7 +32,7 @@ class Activations:
         stages: dict[int, dict[str, torch.Tensor]],
         attentions: dict[int, torch.Tensor] | None = None,
         layer_logits: dict[int, torch.Tensor] | None = None,
-        layer_top_tokens: dict[int, list[LogitToken]] | None = None,
+        layer_top_tokens: dict[int, list[TopToken]] | None = None,
         steps: list[FlowStep] | None = None,
     ) -> None:
         self.model = model
@@ -92,7 +92,7 @@ class Activations:
             return None
         return self._layer_logits.get(layer)
 
-    def layer_top_tokens(self, layer: int) -> list[LogitToken]:
+    def layer_top_tokens(self, layer: int) -> list[TopToken]:
         """The most likely next tokens according to this layer. Empty if unknown."""
         return self._layer_top_tokens.get(layer, [])
 

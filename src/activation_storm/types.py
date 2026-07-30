@@ -33,13 +33,53 @@ class FlowStep:
 
 
 @dataclass(frozen=True)
-class LogitToken:
+class TopToken:
     token_id: int
     token: str
     logit: float
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class LayerNumbers:
+    """What every metric said about one layer.
+
+    `metrics` is a plain name-to-number mapping rather than fixed fields, so a
+    new metric is just a new key. Nothing here has to change to add one.
+    """
+
+    layer: int
+    metrics: dict[str, float]
+    top_tokens: list[TopToken]
+
+    def to_dict(self) -> dict:
+        return {
+            "layer": self.layer,
+            "metrics": dict(self.metrics),
+            "top_tokens": [token.to_dict() for token in self.top_tokens],
+        }
+
+
+@dataclass(frozen=True)
+class RunMetrics:
+    """Everything measured about one prompt, with no tensors left in it.
+
+    This is what gets written to a log file and what a notebook gets back. It
+    carries its own copy of the prompt and the tokens so it stands on its own
+    once the activations have been released.
+    """
+
+    model: ModelInfo
+    prompt: str
+    rendered_prompt: str
+    tokens: list[str]
+    prompt_token_mask: list[bool]
+    target_position: int
+    target_token: str
+    target_token_id: int
+    layers: list[LayerNumbers]
 
 
 @dataclass(frozen=True)
@@ -74,7 +114,7 @@ class ContributionMetrics:
 @dataclass(frozen=True)
 class LayerAnalysis:
     layer_index: int
-    top_tokens: list[LogitToken]
+    top_tokens: list[TopToken]
     activation_metrics: ActivationMetrics
     attention_metrics: AttentionMetrics
     contribution_metrics: ContributionMetrics

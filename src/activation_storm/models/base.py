@@ -6,7 +6,7 @@ import torch
 
 from ..activations import Activations
 from ..capture import apply_logit_soft_cap
-from ..types import LayerAnalysis, ModelInfo
+from ..types import ModelInfo, RunMetrics
 
 
 DEFAULT_PROMPTS = {
@@ -73,7 +73,7 @@ class ModelFile:
         """
         raise NotImplementedError
 
-    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
+    def compute_metrics(self, activations: Activations) -> RunMetrics:
         """Turn activations from `run()` into per-layer numbers."""
         raise NotImplementedError
 

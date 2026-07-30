@@ -22,7 +22,7 @@ from activation_storm.capture import (
     signed_scale,
     top_logit_tokens,
 )
-from activation_storm.types import FlowStep, LogitToken
+from activation_storm.types import FlowStep, TopToken
 
 
 class CaptureTests(unittest.TestCase):
@@ -53,7 +53,7 @@ class CaptureTests(unittest.TestCase):
         top_tokens = top_logit_tokens(
             logits,
             decode_token=lambda token_id: f"tok-{token_id}",
-            token_factory=LogitToken,
+            token_factory=TopToken,
             limit=3,
         )
         self.assertEqual([entry.token_id for entry in top_tokens], [1, 3, 2])

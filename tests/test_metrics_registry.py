@@ -13,9 +13,10 @@ from activation_storm.metrics import (
     metric_names,
     needs_attention,
     needs_logits,
+    to_layer_analysis,
 )
 from activation_storm.metrics.registry import GROUPS, NEEDS
-from activation_storm.types import LogitToken, ModelInfo
+from activation_storm.types import TopToken, ModelInfo
 
 
 def fake_activations(*, with_attention=True, with_logits=True, layers=2, width=4, tokens=3):
@@ -37,7 +38,7 @@ def fake_activations(*, with_attention=True, with_logits=True, layers=2, width=4
     if with_logits:
         layer_logits = {layer: torch.rand(vocab) for layer in range(-1, layers)}
         top_tokens = {
-            layer: [LogitToken(token_id=0, token="a", logit=1.0)] for layer in range(layers)
+            layer: [TopToken(token_id=0, token="a", logit=1.0)] for layer in range(layers)
         }
 
     return Activations(
@@ -66,12 +67,13 @@ def fake_activations(*, with_attention=True, with_logits=True, layers=2, width=4
 
 class RegistryShapeTests(unittest.TestCase):
     def test_the_eight_built_in_metrics_are_registered(self):
+        """In declaration order, which is also the order they go out as JSON."""
         self.assertEqual(
             metric_names("activation"),
-            ["kurtosis", "layer_variance", "participation_ratio", "top_energy_share"],
+            ["layer_variance", "kurtosis", "top_energy_share", "participation_ratio"],
         )
         self.assertEqual(
-            metric_names("attention"), ["mean_entropy", "sink_head_ratio", "sink_mass"]
+            metric_names("attention"), ["mean_entropy", "sink_mass", "sink_head_ratio"]
         )
         self.assertEqual(metric_names("contribution"), ["logit_shift_rms"])
 
@@ -88,32 +90,69 @@ class RegistryShapeTests(unittest.TestCase):
 
 class ComputeMetricsTests(unittest.TestCase):
     def test_every_layer_gets_every_metric(self):
-        layer_analysis = compute_metrics(fake_activations(layers=3))
-        self.assertEqual([entry.layer_index for entry in layer_analysis], [0, 1, 2])
-        for entry in layer_analysis:
-            self.assertIsNotNone(entry.activation_metrics.kurtosis)
-            self.assertIsNotNone(entry.attention_metrics.sink_mass)
-            self.assertIsNotNone(entry.contribution_metrics.logit_shift_rms)
+        run = compute_metrics(fake_activations(layers=3))
+        self.assertEqual([entry.layer for entry in run.layers], [0, 1, 2])
+        for entry in run.layers:
+            self.assertEqual(set(entry.metrics), set(metric_names()))
+
+    def test_the_result_carries_the_prompt_so_it_stands_on_its_own(self):
+        """Everything needed to save the run, with no tensors left in it."""
+        activations = fake_activations()
+        run = compute_metrics(activations)
+        activations.release()
+
+        self.assertEqual(run.prompt, "hi")
+        self.assertEqual(run.rendered_prompt, "hi")
+        self.assertEqual(run.tokens, ["h", "i", "!"])
+        self.assertEqual(run.prompt_token_mask, [True, True, True])
+        self.assertEqual(run.target_position, 2)
+        self.assertEqual(run.target_token, "!")
+        self.assertEqual(run.model.id, "tl:fake")
+
+    def test_the_metric_order_is_the_order_they_were_declared(self):
+        """This order becomes the key order of the JSON the browser reads."""
+        run = compute_metrics(fake_activations())
+        self.assertEqual(list(run.layers[0].metrics), metric_names())
 
     def test_missing_attention_gives_not_a_number_rather_than_raising(self):
-        layer_analysis = compute_metrics(fake_activations(with_attention=False))
-        entry = layer_analysis[0]
-        self.assertTrue(math.isnan(entry.attention_metrics.mean_entropy))
-        self.assertTrue(math.isnan(entry.attention_metrics.sink_mass))
+        run = compute_metrics(fake_activations(with_attention=False))
+        entry = run.layers[0]
+        self.assertTrue(math.isnan(entry.metrics["mean_entropy"]))
+        self.assertTrue(math.isnan(entry.metrics["sink_mass"]))
         # the residual metrics still work
-        self.assertFalse(math.isnan(entry.activation_metrics.kurtosis))
+        self.assertFalse(math.isnan(entry.metrics["kurtosis"]))
 
     def test_missing_logits_gives_not_a_number_rather_than_raising(self):
         """Some models cap their final logits so the lens is meaningless."""
-        layer_analysis = compute_metrics(fake_activations(with_logits=False))
-        entry = layer_analysis[0]
-        self.assertTrue(math.isnan(entry.contribution_metrics.logit_shift_rms))
-        self.assertFalse(math.isnan(entry.activation_metrics.layer_variance))
+        run = compute_metrics(fake_activations(with_logits=False))
+        entry = run.layers[0]
+        self.assertTrue(math.isnan(entry.metrics["logit_shift_rms"]))
+        self.assertFalse(math.isnan(entry.metrics["layer_variance"]))
 
     def test_values_are_rounded_to_six_places(self):
-        entry = compute_metrics(fake_activations())[0]
-        value = entry.activation_metrics.layer_variance
+        entry = compute_metrics(fake_activations()).layers[0]
+        value = entry.metrics["layer_variance"]
         self.assertEqual(value, round(value, 6))
+
+
+class GroupedForTheBrowserTests(unittest.TestCase):
+    def test_the_flat_numbers_go_back_into_the_three_panels(self):
+        run = compute_metrics(fake_activations(layers=2))
+        entries = to_layer_analysis(run)
+
+        self.assertEqual([entry.layer_index for entry in entries], [0, 1])
+        first = entries[0]
+        self.assertEqual(
+            first.activation_metrics.kurtosis, run.layers[0].metrics["kurtosis"]
+        )
+        self.assertEqual(
+            first.attention_metrics.sink_mass, run.layers[0].metrics["sink_mass"]
+        )
+        self.assertEqual(
+            first.contribution_metrics.logit_shift_rms,
+            run.layers[0].metrics["logit_shift_rms"],
+        )
+        self.assertEqual(first.top_tokens, run.layers[0].top_tokens)
 
 
 class RegistrationLimitTests(unittest.TestCase):

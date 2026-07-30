@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .cross_inspect import CrossInspectStore
 from .logger import LoggerConfig, RunLogger
-from .metrics import needs_attention, needs_logits
+from .metrics import needs_attention, needs_logits, to_layer_analysis
 from .models.find import build_registry
 
 
@@ -59,8 +59,10 @@ class ActivationStormApp:
             include_logits=needs_logits(),
         )
         try:
-            layer_analysis = model.compute_metrics(activations)
-            result = activations.flow_result(layer_analysis)
+            run_metrics = model.compute_metrics(activations)
+            # The browser reads metrics grouped into three panels, so the flat
+            # numbers are put back into groups on the way out.
+            result = activations.flow_result(to_layer_analysis(run_metrics))
             self._log_metrics(
                 prompt=prompt,
                 include_special_tokens=include_special_tokens,

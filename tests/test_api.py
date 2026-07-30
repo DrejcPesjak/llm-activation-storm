@@ -9,13 +9,11 @@ from activation_storm.activations import Activations
 from activation_storm.api import ActivationStormApp
 from activation_storm.logger import LoggerConfig, RunLogger
 from activation_storm.types import (
-    ActivationMetrics,
-    AttentionMetrics,
-    ContributionMetrics,
     FlowStep,
-    LayerAnalysis,
-    LogitToken,
+    LayerNumbers,
     ModelInfo,
+    RunMetrics,
+    TopToken,
 )
 
 
@@ -91,30 +89,55 @@ class FakeAdapter:
             steps=list(FAKE_STEPS),
         )
 
-    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
-        if not activations.has_attention():
-            return []
-        return [
-            LayerAnalysis(
-                layer_index=0,
-                top_tokens=[
-                    LogitToken(token_id=1, token='world', logit=3.5),
-                    LogitToken(token_id=2, token='there', logit=2.25),
-                ],
-                activation_metrics=ActivationMetrics(layer_variance=1.5, kurtosis=2.5, top_energy_share=0.33, participation_ratio=1.2),
-                attention_metrics=AttentionMetrics(0.75, 0.2, 0.5),
-                contribution_metrics=ContributionMetrics(1.1),
-            ),
-            LayerAnalysis(
-                layer_index=1,
-                top_tokens=[
-                    LogitToken(token_id=3, token='again', logit=1.75),
-                ],
-                activation_metrics=ActivationMetrics(layer_variance=1.9, kurtosis=2.9, top_energy_share=0.4, participation_ratio=1.4),
-                attention_metrics=AttentionMetrics(0.55, 0.15, 0.25),
-                contribution_metrics=ContributionMetrics(0.8),
-            ),
-        ]
+    def compute_metrics(self, activations: Activations) -> RunMetrics:
+        layers = []
+        if activations.has_attention():
+            layers = [
+                LayerNumbers(
+                    layer=0,
+                    metrics={
+                        'layer_variance': 1.5,
+                        'kurtosis': 2.5,
+                        'top_energy_share': 0.33,
+                        'participation_ratio': 1.2,
+                        'mean_entropy': 0.75,
+                        'sink_mass': 0.2,
+                        'sink_head_ratio': 0.5,
+                        'logit_shift_rms': 1.1,
+                    },
+                    top_tokens=[
+                        TopToken(token_id=1, token='world', logit=3.5),
+                        TopToken(token_id=2, token='there', logit=2.25),
+                    ],
+                ),
+                LayerNumbers(
+                    layer=1,
+                    metrics={
+                        'layer_variance': 1.9,
+                        'kurtosis': 2.9,
+                        'top_energy_share': 0.4,
+                        'participation_ratio': 1.4,
+                        'mean_entropy': 0.55,
+                        'sink_mass': 0.15,
+                        'sink_head_ratio': 0.25,
+                        'logit_shift_rms': 0.8,
+                    },
+                    top_tokens=[
+                        TopToken(token_id=3, token='again', logit=1.75),
+                    ],
+                ),
+            ]
+        return RunMetrics(
+            model=self.model_info(),
+            prompt=activations.prompt,
+            rendered_prompt=activations.rendered_prompt,
+            tokens=activations.tokens,
+            prompt_token_mask=activations.prompt_token_mask,
+            target_position=activations.target_position,
+            target_token=activations.target_token,
+            target_token_id=activations.target_token_id,
+            layers=layers,
+        )
 
 
 class BrokenLogger:

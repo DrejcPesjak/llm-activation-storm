@@ -17,7 +17,7 @@ from ..capture import (
     top_logit_tokens,
 )
 from ..loaded_model import LoadedModel
-from ..types import FlowStep, LayerAnalysis, LogitToken, ModelInfo
+from ..types import FlowStep, ModelInfo, RunMetrics, TopToken
 from .base import DEFAULT_PROMPTS, ModelFile, simple_logit_lens
 
 
@@ -180,7 +180,7 @@ class TransformerLensModel(ModelFile):
                 steps=steps,
             )
 
-    def compute_metrics(self, activations: Activations) -> list[LayerAnalysis]:
+    def compute_metrics(self, activations: Activations) -> RunMetrics:
         return run_metrics(activations)
 
     def _logits_by_layer(
@@ -386,8 +386,8 @@ class TransformerLensModel(ModelFile):
             soft_cap=config.output_logits_soft_cap,
         )
 
-    def _top_tokens_from_logits(self, logits: torch.Tensor) -> list[LogitToken]:
-        return top_logit_tokens(logits, self._display_token, LogitToken)
+    def _top_tokens_from_logits(self, logits: torch.Tensor) -> list[TopToken]:
+        return top_logit_tokens(logits, self._display_token, TopToken)
 
     def _display_token(self, token_id: int) -> str:
         text = self._model.to_string([token_id])

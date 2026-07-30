@@ -22,11 +22,13 @@ from .custom import load_custom_metrics
 from .registry import (  # noqa: F401
     MetricInfo,
     compute_metrics,
+    grouped_metrics,
     list_metrics,
     metric,
     metric_names,
     needs_attention,
     needs_logits,
+    to_layer_analysis,
 )
 
 

@@ -13,7 +13,7 @@ from activation_storm.types import (
     FlowAnalysisResult,
     FlowStep,
     LayerAnalysis,
-    LogitToken,
+    TopToken,
     ModelInfo,
 )
 
@@ -51,7 +51,7 @@ def fake_result() -> FlowAnalysisResult:
         layer_analysis=[
             LayerAnalysis(
                 layer_index=0,
-                top_tokens=[LogitToken(token_id=1, token='world', logit=3.5)],
+                top_tokens=[TopToken(token_id=1, token='world', logit=3.5)],
                 activation_metrics=ActivationMetrics(layer_variance=1.5, kurtosis=2.5, top_energy_share=0.33, participation_ratio=1.2),
                 attention_metrics=AttentionMetrics(0.75, 0.2, 0.5),
                 contribution_metrics=ContributionMetrics(1.1),

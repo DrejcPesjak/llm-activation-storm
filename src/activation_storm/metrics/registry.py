@@ -12,6 +12,8 @@ from ..types import (
     AttentionMetrics,
     ContributionMetrics,
     LayerAnalysis,
+    LayerNumbers,
+    RunMetrics,
 )
 
 
@@ -90,8 +92,14 @@ def metric(*, name: str, group: str, label: str, needs: str):
 
 
 def list_metrics() -> list[MetricInfo]:
-    """Every registered metric, grouped in the order the panels show them."""
-    return sorted(_REGISTRY.values(), key=lambda info: (GROUPS.index(info.group), info.name))
+    """Every registered metric, grouped in the order the panels show them.
+
+    Inside a group the order is the order the metrics were declared in, not
+    alphabetical. That is deliberate: this order becomes the key order of the
+    flat mapping, and therefore of the JSON that goes to the browser.
+    """
+    order = {info.name: position for position, info in enumerate(_REGISTRY.values())}
+    return sorted(_REGISTRY.values(), key=lambda info: (GROUPS.index(info.group), order[info.name]))
 
 
 def metric_names(group: str | None = None) -> list[str]:
@@ -111,11 +119,16 @@ def needs_logits() -> bool:
     return any(info.needs in ("logits", "logits_pair") for info in _REGISTRY.values())
 
 
-def compute_metrics(activations: Activations) -> list[LayerAnalysis]:
-    """Run every registered metric over every layer."""
+def compute_metrics(activations: Activations) -> RunMetrics:
+    """Run every registered metric over every layer.
+
+    Takes the tensors, gives back plain numbers. The prompt and the tokens are
+    copied across too, so the result still makes sense after the activations
+    have been released.
+    """
     previous_logits = activations.layer_logits(-1)
 
-    layer_analysis: list[LayerAnalysis] = []
+    layers: list[LayerNumbers] = []
     for layer in activations.layer_numbers():
         current_logits = activations.layer_logits(layer)
         values = _values_for_layer(
@@ -124,16 +137,26 @@ def compute_metrics(activations: Activations) -> list[LayerAnalysis]:
             current_logits=current_logits,
             previous_logits=previous_logits,
         )
-        layer_analysis.append(
-            LayerAnalysis(
-                layer_index=layer,
+        layers.append(
+            LayerNumbers(
+                layer=layer,
+                metrics=values,
                 top_tokens=activations.layer_top_tokens(layer),
-                **_into_groups(values),
             ),
         )
         previous_logits = current_logits
 
-    return layer_analysis
+    return RunMetrics(
+        model=activations.model,
+        prompt=activations.prompt,
+        rendered_prompt=activations.rendered_prompt,
+        tokens=activations.tokens,
+        prompt_token_mask=activations.prompt_token_mask,
+        target_position=activations.target_position,
+        target_token=activations.target_token,
+        target_token_id=activations.target_token_id,
+        layers=layers,
+    )
 
 
 def _values_for_layer(
@@ -168,18 +191,32 @@ def _values_for_layer(
     return values
 
 
-def _into_groups(values: dict[str, float]) -> dict:
-    """Sort a flat mapping back into the three panels.
+def grouped_metrics(layer: LayerNumbers) -> dict:
+    """Sort one layer's flat numbers back into the three panels.
 
-    The browser reads metrics as `entry[group][name]`, and the log format nests
-    them the same way, so the flat mapping is put back into groups before it
-    leaves this module. When the log format is flattened this goes away.
+    Temporary. The browser reads metrics as `entry[group][name]`, so the flat
+    mapping has to be put back into groups before it goes out over HTTP. This
+    goes away when the run page is rewritten.
     """
     grouped = {}
     for group, container in GROUP_FIELDS.items():
         names = metric_names(group)
-        grouped[f"{group}_metrics"] = container(**{name: values[name] for name in names})
+        grouped[f"{group}_metrics"] = container(
+            **{name: layer.metrics[name] for name in names}
+        )
     return grouped
+
+
+def to_layer_analysis(run_metrics: RunMetrics) -> list[LayerAnalysis]:
+    """The grouped shape the web layer still expects. Temporary, see above."""
+    return [
+        LayerAnalysis(
+            layer_index=layer.layer,
+            top_tokens=layer.top_tokens,
+            **grouped_metrics(layer),
+        )
+        for layer in run_metrics.layers
+    ]
 
 
 def _round(value: float) -> float:
