@@ -90,6 +90,16 @@ numbers = storm.analyze("tl:gpt2-small", "The capital of France is", log=True)
 Saved runs read back with `storm.read_runs("logs")`, which needs no model and no
 torch — the same call the compare page uses.
 
+Comparisons use the same depth alignment as the page and are notebook-friendly:
+
+```python
+runs = storm.read_runs("logs")
+comparison = storm.compare_runs(runs[:3], mode="average")
+comparison.table("kurtosis")       # plain depth/mean/spread lists
+comparison.to_dataframe()          # one row per metric and depth
+comparison.plot("kurtosis")        # requires matplotlib
+```
+
 Raw activations are written as `.npz` in float16 and are large: roughly 13 MB
 per prompt for a 3B model on a short prompt, so it is never the default.
 

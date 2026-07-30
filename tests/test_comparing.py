@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from activation_storm.comparing import CompareStore, compare_runs
 from activation_storm.saving import read_runs
@@ -431,6 +434,137 @@ class ComparingTests(unittest.TestCase):
     def test_compare_runs_rejects_unknown_mode(self):
         with self.assertRaisesRegex(ValueError, "Unsupported comparison mode"):
             compare_runs([], "unknown")
+
+    def test_table_returns_plain_columns_and_rejects_unknown_metrics(self):
+        self.write_records(
+            "metrics_2026-04-06_10-00.jsonl",
+            [
+                make_record(
+                    timestamp="2026-04-06T10:00:00",
+                    model_id="model-a",
+                    model_label="Model A",
+                    prompt="Prompt",
+                    values=[1.0, 3.0],
+                )
+            ],
+        )
+        result = compare_runs(read_runs(self.log_dir), "average")
+
+        table = result.table("layer_variance")
+
+        self.assertEqual(set(table), {"depth", "mean", "spread"})
+        self.assertEqual((table["depth"][0], table["depth"][-1]), (0.0, 1.0))
+        self.assertEqual((table["mean"][0], table["mean"][-1]), (1.0, 3.0))
+        self.assertEqual(table["spread"], [0.0] * 101)
+        with self.assertRaisesRegex(ValueError, "Available"):
+            result.table("not_a_metric")
+
+    def test_comparison_table_includes_group_b_and_difference(self):
+        self.write_records(
+            "metrics_2026-04-06_10-00.jsonl",
+            [
+                make_record(
+                    timestamp="2026-04-06T10:00:00",
+                    model_id="model-a",
+                    model_label="Model A",
+                    prompt="A",
+                    values=[1.0, 2.0],
+                ),
+                make_record(
+                    timestamp="2026-04-06T10:01:00",
+                    model_id="model-a",
+                    model_label="Model A",
+                    prompt="B",
+                    values=[3.0, 4.0],
+                ),
+            ],
+        )
+        result = compare_runs(read_runs(self.log_dir), "two_runs")
+
+        table = result.table("layer_variance")
+
+        self.assertEqual(table["group_b_mean"][0], 3.0)
+        self.assertEqual(table["difference"][0], 2.0)
+        self.assertEqual(table["difference"][-1], 2.0)
+
+    def test_to_dataframe_has_one_row_per_metric_and_depth(self):
+        self.write_records(
+            "metrics_2026-04-06_10-00.jsonl",
+            [
+                make_record(
+                    timestamp="2026-04-06T10:00:00",
+                    model_id="model-a",
+                    model_label="Model A",
+                    prompt="Prompt",
+                    values=[1.0, 2.0],
+                )
+            ],
+        )
+        result = compare_runs(read_runs(self.log_dir), "average")
+
+        frame = result.to_dataframe()
+
+        self.assertEqual(len(frame), len(result.metric_names) * 101)
+        self.assertEqual(
+            list(frame.columns),
+            ["metric", "depth", "mean", "spread"],
+        )
+        first = frame.iloc[0]
+        self.assertEqual(first["metric"], "layer_variance")
+        self.assertEqual(first["depth"], 0.0)
+
+    def test_plot_has_a_clear_missing_dependency_error(self):
+        self.write_records(
+            "metrics_2026-04-06_10-00.jsonl",
+            [
+                make_record(
+                    timestamp="2026-04-06T10:00:00",
+                    model_id="model-a",
+                    model_label="Model A",
+                    prompt="Prompt",
+                    values=[1.0, 2.0],
+                )
+            ],
+        )
+        result = compare_runs(read_runs(self.log_dir), "average")
+
+        with mock.patch.dict(sys.modules, {"matplotlib": None}):
+            with self.assertRaisesRegex(
+                ImportError,
+                "pip install matplotlib",
+            ):
+                result.plot("layer_variance")
+
+    def test_plot_returns_the_axes(self):
+        self.write_records(
+            "metrics_2026-04-06_10-00.jsonl",
+            [
+                make_record(
+                    timestamp="2026-04-06T10:00:00",
+                    model_id="model-a",
+                    model_label="Model A",
+                    prompt="Prompt",
+                    values=[1.0, 2.0],
+                )
+            ],
+        )
+        result = compare_runs(read_runs(self.log_dir), "average")
+        axes = mock.Mock()
+        pyplot = types.SimpleNamespace(
+            subplots=mock.Mock(return_value=(mock.Mock(), axes)),
+        )
+        matplotlib = types.ModuleType("matplotlib")
+        matplotlib.pyplot = pyplot
+
+        with mock.patch.dict(
+            sys.modules,
+            {"matplotlib": matplotlib, "matplotlib.pyplot": pyplot},
+        ):
+            returned = result.plot("layer_variance")
+
+        self.assertIs(returned, axes)
+        axes.plot.assert_called_once()
+        axes.fill_between.assert_called_once()
 
 
 if __name__ == "__main__":

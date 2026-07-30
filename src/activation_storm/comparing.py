@@ -37,6 +37,119 @@ class Comparison:
     group_b: ComparisonGroup | None = None
     difference: dict[str, tuple[float, ...]] | None = None
 
+    def table(self, metric: str) -> dict[str, list[float]]:
+        """Return one metric as dependency-free columns for quick inspection."""
+        if metric not in self.group_a.metrics:
+            available = ", ".join(self.metric_names) or "(none)"
+            raise ValueError(
+                f"Unknown comparison metric {metric!r}. Available: {available}"
+            )
+        series_a = self.group_a.metrics[metric]
+        result = {
+            "depth": list(series_a.depth),
+            "mean": list(series_a.mean),
+            "spread": list(series_a.spread),
+        }
+        if self.group_b is not None:
+            series_b = self.group_b.metrics[metric]
+            result.update(
+                {
+                    "group_b_mean": list(series_b.mean),
+                    "group_b_spread": list(series_b.spread),
+                    "difference": list((self.difference or {})[metric]),
+                }
+            )
+        return result
+
+    def to_dataframe(self):
+        """Return one row per metric and relative-depth point."""
+        import pandas
+
+        rows = []
+        for metric in self.metric_names:
+            table = self.table(metric)
+            for index, depth in enumerate(table["depth"]):
+                row = {
+                    "metric": metric,
+                    "depth": depth,
+                    "mean": table["mean"][index],
+                    "spread": table["spread"][index],
+                }
+                if self.group_b is not None:
+                    row.update(
+                        {
+                            "group_b_mean": table["group_b_mean"][index],
+                            "group_b_spread": table["group_b_spread"][index],
+                            "difference": table["difference"][index],
+                        }
+                    )
+                rows.append(row)
+        return pandas.DataFrame.from_records(rows)
+
+    def plot(self, metric: str):
+        """Draw a minimal matplotlib chart and return its axes."""
+        try:
+            from matplotlib import pyplot
+        except ImportError as exc:
+            raise ImportError(
+                "Comparison.plot() requires matplotlib. "
+                "Install it with `pip install matplotlib`."
+            ) from exc
+
+        table = self.table(metric)
+        _figure, axes = pyplot.subplots()
+        axes.plot(table["depth"], table["mean"], label="Group A")
+        axes.fill_between(
+            table["depth"],
+            [
+                mean - spread
+                for mean, spread in zip(table["mean"], table["spread"])
+            ],
+            [
+                mean + spread
+                for mean, spread in zip(table["mean"], table["spread"])
+            ],
+            alpha=0.2,
+        )
+        if self.group_b is not None:
+            axes.plot(
+                table["depth"],
+                table["group_b_mean"],
+                label="Group B",
+            )
+            axes.fill_between(
+                table["depth"],
+                [
+                    mean - spread
+                    for mean, spread in zip(
+                        table["group_b_mean"],
+                        table["group_b_spread"],
+                    )
+                ],
+                [
+                    mean + spread
+                    for mean, spread in zip(
+                        table["group_b_mean"],
+                        table["group_b_spread"],
+                    )
+                ],
+                alpha=0.2,
+            )
+            axes.plot(
+                table["depth"],
+                table["difference"],
+                linestyle="--",
+                label="B − A",
+            )
+            axes.axhline(0.0, color="black", linewidth=0.8, alpha=0.4)
+        axes.set(
+            xlabel="Relative depth",
+            ylabel=metric.replace("_", " ").title(),
+            title=metric.replace("_", " ").title(),
+        )
+        axes.legend()
+        return axes
+
     def to_dict(self) -> dict:
         payload = {
             "mode": self.mode,
