@@ -26,8 +26,8 @@
               <span>Model</span>
               <select id="model-select"></select>
               <span class="model-actions">
-                <button id="load-button" class="button-secondary compact-button" type="button">Load</button>
-                <button id="unload-button" class="button-secondary compact-button" type="button" disabled>Unload</button>
+                <button id="load-button" class="button-secondary model-action-button" type="button">Load</button>
+                <button id="unload-button" class="button-secondary model-action-button" type="button" disabled>Unload</button>
                 <button id="architecture-button" class="architecture-trigger" type="button" disabled>See architecture</button>
               </span>
             </label>
@@ -41,12 +41,13 @@
                 <label><input id="save-run" type="checkbox" checked /> <span>Save this run</span></label>
                 <label class="save-activations-option">
                   <input id="save-activations" type="checkbox" />
-                  <span>Also save raw activations <small>~13 MB for a short 3B run; batch totals can reach tens of GB</small></span>
+                  <span>Also save raw activations</span>
                 </label>
               </div>
               <button id="play-button" class="button-secondary" type="button" disabled>Play</button>
             </div>
           </div>
+          <p id="save-status" class="save-status" aria-live="polite"></p>
 
           <div class="filters">
             <div class="field">
@@ -73,7 +74,10 @@
               <span id="step-label">Step: —</span>
               <span id="step-counter">0 / 0</span>
             </div>
-            <input id="step-slider" type="range" min="0" max="0" value="0" disabled />
+            <div id="step-slider-shell" class="step-slider-shell">
+              <input id="step-slider" type="range" min="0" max="0" value="0" disabled />
+              <span id="step-slider-thumb" class="step-slider-thumb" aria-hidden="true" hidden></span>
+            </div>
             <div id="token-strip" class="token-strip"></div>
             <p id="analysis-note" class="analysis-note"></p>
           </div>

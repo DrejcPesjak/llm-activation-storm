@@ -146,6 +146,12 @@ function selectedGroupRunIds(group) {
   });
 }
 
+function formatTimestamp(timestamp) {
+  return timestamp
+    .replace("T", " ")
+    .replace(/(\d{2}:\d{2}):\d{2}(?:\.\d+)?/, "$1");
+}
+
 function validationMessage() {
   const mode = elements.modeSelect.value;
   const selected = selectedRunIds();
@@ -297,20 +303,29 @@ function renderRunList() {
     model.textContent = run.model_label;
     const timestamp = document.createElement("span");
     timestamp.className = "run-card-time";
-    timestamp.textContent = run.timestamp.replace("T", " ");
-    top.append(model, timestamp);
+    timestamp.textContent = formatTimestamp(run.timestamp);
+    const origin = document.createElement("span");
+    origin.className = `run-card-origin run-card-origin-${run.source}`;
+    origin.textContent = run.source.toUpperCase();
+    const meta = document.createElement("span");
+    meta.className = "run-card-meta";
+    meta.append(origin, timestamp);
+    top.append(model, meta);
     const prompt = document.createElement("div");
     prompt.className = "run-card-prompt";
     prompt.textContent = run.prompt_preview;
     const tags = document.createElement("div");
     tags.className = "run-card-tags";
-    [run.source, run.batch_id].filter(Boolean).forEach((text) => {
+    [run.batch_id].filter(Boolean).forEach((text) => {
       const tag = document.createElement("span");
       tag.className = "run-card-tag";
       tag.textContent = text;
       tags.appendChild(tag);
     });
-    body.append(top, prompt, tags);
+    body.append(top, prompt);
+    if (tags.childElementCount) {
+      body.appendChild(tags);
+    }
     if (showGroups && selection.checked) {
       const row = document.createElement("div");
       row.className = "group-toggle-row";
@@ -343,7 +358,7 @@ function clearResults() {
   elements.differenceSection.innerHTML = "";
 }
 
-const CHART = { left: 38, right: 302, top: 18, bottom: 125 };
+const CHART = { left: 64, right: 334, top: 18, bottom: 125, width: 352 };
 
 function xPosition(depth) {
   return CHART.left + (0.04 + depth * 0.92) * (CHART.right - CHART.left);
@@ -437,6 +452,15 @@ function formatRaw(value, metric) {
   return `${(value * metricMultiplier(metric)).toFixed(metric.decimals ?? 2)}${suffix}`;
 }
 
+function formatAxisValue(value, metric) {
+  const absolute = Math.abs(value);
+  const suffix = metric.unit === "percent" ? "%" : "";
+  if (absolute >= 10000 || (absolute > 0 && absolute < 0.001)) {
+    return `${value.toExponential(1)}${suffix}`;
+  }
+  return `${value.toFixed(Math.min(metric.decimals ?? 2, 3))}${suffix}`;
+}
+
 function addChartAxes(chart, bounds, metric) {
   for (let index = 0; index < 4; index += 1) {
     const value = bounds.min + (bounds.max - bounds.min) * index / 3;
@@ -449,12 +473,11 @@ function addChartAxes(chart, bounds, metric) {
     line.setAttribute("class", "cross-grid-line");
     chart.appendChild(line);
     const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    label.setAttribute("x", "32");
+    label.setAttribute("x", "58");
     label.setAttribute("y", (y + 4).toFixed(2));
     label.setAttribute("text-anchor", "end");
     label.setAttribute("class", "cross-tick-label");
-    const suffix = metric.unit === "percent" ? "%" : "";
-    label.textContent = `${value.toFixed(metric.decimals ?? 2)}${suffix}`;
+    label.textContent = formatAxisValue(value, metric);
     chart.appendChild(label);
   }
   [0, 0.5, 1].forEach((depth) => {
@@ -491,7 +514,7 @@ function createMetricCard(metric, result) {
   title.textContent = metric.label;
   header.appendChild(title);
   const chart = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  chart.setAttribute("viewBox", "0 0 320 156");
+  chart.setAttribute("viewBox", `0 0 ${CHART.width} 156`);
   chart.setAttribute("class", "cross-chart");
   const seriesA = displaySeries(result.group_a.metric_trends[metric.name], metric);
   const seriesB = result.group_b
@@ -518,14 +541,14 @@ function createMetricCard(metric, result) {
 
 function createDifferenceCard(metric, result) {
   const card = document.createElement("article");
-  card.className = "cross-metric-card";
+  card.className = "cross-metric-card difference";
   const header = document.createElement("div");
   header.className = "cross-metric-card-header";
   const title = document.createElement("strong");
   title.textContent = `${metric.label} · B − A`;
   header.appendChild(title);
   const chart = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  chart.setAttribute("viewBox", "0 0 320 156");
+  chart.setAttribute("viewBox", `0 0 ${CHART.width} 156`);
   chart.setAttribute("class", "cross-chart");
   const series = displaySeries(result.difference.metric_trends[metric.name], metric, true);
   const bounds = paddedBounds([series], true);
@@ -590,6 +613,7 @@ function renderDifferenceSection(result) {
     return;
   }
   const title = document.createElement("h2");
+  title.className = "cross-difference-title";
   title.textContent = "Difference (B − A)";
   elements.differenceSection.appendChild(title);
   result.metric_catalog.forEach((group) => {

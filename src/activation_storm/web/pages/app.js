@@ -22,9 +22,12 @@ const elements = {
   analyzeButton: document.getElementById("analyze-button"),
   saveRun: document.getElementById("save-run"),
   saveActivations: document.getElementById("save-activations"),
+  saveStatus: document.getElementById("save-status"),
   playButton: document.getElementById("play-button"),
   architectureButton: document.getElementById("architecture-button"),
   stepSlider: document.getElementById("step-slider"),
+  stepSliderShell: document.getElementById("step-slider-shell"),
+  stepSliderThumb: document.getElementById("step-slider-thumb"),
   stepLabel: document.getElementById("step-label"),
   stepCounter: document.getElementById("step-counter"),
   tokenStrip: document.getElementById("token-strip"),
@@ -228,10 +231,7 @@ function analysisSummary() {
   const tokenSummary = elements.toggleSpecial.checked
     ? `${state.payload.tokens.length} total tokens across ${state.payload.steps.length} stage steps, including special tokens.`
     : `${visibleCount} visible prompt tokens shown out of ${state.payload.tokens.length} total tokens across ${state.payload.steps.length} stage steps.`;
-  const savedSummary = state.payload.saved_to
-    ? ` Saved to ${state.payload.saved_to}.`
-    : "";
-  return `${tokenSummary}${savedSummary}`;
+  return tokenSummary;
 }
 
 function lerpColor(base, magnitude) {
@@ -317,6 +317,7 @@ function resizeCanvas() {
   const context = elements.canvas.getContext("2d");
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
   render();
+  updateStepSliderVisual();
 }
 
 function renderTokenStrip() {
@@ -767,10 +768,12 @@ function updateStepLabel() {
   if (!step) {
     elements.stepLabel.textContent = "Step: —";
     elements.stepCounter.textContent = "0 / 0";
+    updateStepSliderVisual();
     return;
   }
   elements.stepLabel.textContent = `Step: ${stepTitle(step)}`;
   elements.stepCounter.textContent = `${state.visibleIndex + 1} / ${state.visibleTextures.length}`;
+  updateStepSliderVisual();
 }
 
 function describeModel(model) {
@@ -783,6 +786,10 @@ function describeModel(model) {
   return `${model.label} • metadata unavailable until model config is accessible`;
 }
 
+function modelSource(model) {
+  return model?.id?.startsWith("custom:") ? "custom" : "tl";
+}
+
 function defaultPromptForModel(model) {
   return model?.default_prompt || "The capital of France is";
 }
@@ -791,6 +798,7 @@ function updateSelectedModelUi({ resetPrompt = false } = {}) {
   const active = state.models.find((model) => model.id === elements.modelSelect.value) || null;
   const loadedNote = active?.id === state.loadedModel ? " • loaded" : " • not loaded";
   elements.modelMeta.textContent = `${describeModel(active)}${active ? loadedNote : ""}`;
+  elements.modelSelect.dataset.source = modelSource(active);
 
   if (!active) {
     return;
@@ -812,11 +820,13 @@ function clearResults() {
   state.visibleIndex = 0;
   elements.tokenStrip.innerHTML = "";
   elements.analysisNote.textContent = "";
+  elements.saveStatus.textContent = "";
   elements.stepLabel.textContent = "Step: —";
   elements.stepCounter.textContent = "0 / 0";
   elements.stepSlider.max = "0";
   elements.stepSlider.value = "0";
   elements.stepSlider.disabled = true;
+  elements.stepSliderThumb.hidden = true;
   elements.playButton.disabled = true;
   renderAnalysisPanels();
   resizeCanvas();
@@ -942,6 +952,33 @@ function buildOverviewLayout(steps, overview) {
   });
 
   return { unitWidth, positions, groupStarts };
+}
+
+function updateStepSliderVisual() {
+  const active = activeTexture();
+  const width = elements.canvas.clientWidth;
+  if (!active || !state.allTextures.length || width <= 48) {
+    elements.stepSliderThumb.hidden = true;
+    return;
+  }
+
+  const overview = { x: 24, width: width - 48 };
+  const layout = buildOverviewLayout(state.allTextures, overview);
+  const activeIndex = state.allTextures.findIndex(
+    (step) => step.step_index === active.step_index,
+  );
+  if (activeIndex < 0) {
+    elements.stepSliderThumb.hidden = true;
+    return;
+  }
+
+  const center = layout.positions[activeIndex] + (layout.unitWidth / 2);
+  const position = ((center - overview.x) / overview.width) * 100;
+  elements.stepSliderShell.style.setProperty(
+    "--step-position",
+    `${Math.max(0, Math.min(position, 100)).toFixed(3)}%`,
+  );
+  elements.stepSliderThumb.hidden = false;
 }
 
 function drawOverview(context, overview) {
@@ -1101,7 +1138,12 @@ async function loadModels() {
   payload.models.forEach((model) => {
     const option = document.createElement("option");
     option.value = model.id;
-    option.textContent = model.label;
+    const source = modelSource(model);
+    option.textContent = `${source === "custom" ? "◆" : "●"}  ${model.label}`;
+    option.className = `model-option-${source}`;
+    option.title = source === "custom"
+      ? "Custom backend"
+      : "TransformerLens backend";
     elements.modelSelect.appendChild(option);
   });
   state.loadedModel = payload.loaded;
@@ -1187,6 +1229,9 @@ async function analyzePrompt() {
     renderTokenStrip();
     renderAnalysisPanels();
     elements.analysisNote.textContent = analysisSummary();
+    elements.saveStatus.textContent = payload.saved_to
+      ? `Saved to ${payload.saved_to}`
+      : "";
     resizeCanvas();
     updateVisibleSteps();
     setAppState("ready");
