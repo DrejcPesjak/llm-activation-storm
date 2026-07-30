@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from .types import FlowAnalysisResult, FlowStep, LayerAnalysis, TopToken, ModelInfo
+from .types import TopToken, ModelInfo
 
 
 class Activations:
@@ -115,26 +115,6 @@ class Activations:
         """
         positions = torch.tensor(self.positions, dtype=torch.long)
         return values.detach().float().cpu().index_select(0, positions)
-
-    def flow_result(
-        self,
-        steps: list[FlowStep],
-        layer_analysis: list[LayerAnalysis] | None = None,
-    ) -> FlowAnalysisResult:
-        """The shape the web layer and the log writer still expect."""
-        return FlowAnalysisResult(
-            model=self.model,
-            tokens=self.tokens,
-            hidden_width=self.model.layer_width,
-            token_limit=len(self.tokens),
-            token_limit_applied=False,
-            steps=steps,
-            visible_token_mask=self.prompt_token_mask,
-            target_position=self.target_position,
-            target_token_id=self.target_token_id,
-            target_token=self.target_token,
-            layer_analysis=layer_analysis or [],
-        )
 
     def release(self) -> None:
         """Drop every tensor. Safe to call more than once."""

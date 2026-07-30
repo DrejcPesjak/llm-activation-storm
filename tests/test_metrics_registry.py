@@ -13,7 +13,6 @@ from activation_storm.metrics import (
     metric_names,
     needs_attention,
     needs_logits,
-    to_layer_analysis,
 )
 from activation_storm.metrics.registry import GROUPS, NEEDS
 from activation_storm.types import TopToken, ModelInfo
@@ -133,27 +132,6 @@ class ComputeMetricsTests(unittest.TestCase):
         entry = compute_metrics(fake_activations()).layers[0]
         value = entry.metrics["layer_variance"]
         self.assertEqual(value, round(value, 6))
-
-
-class GroupedForTheBrowserTests(unittest.TestCase):
-    def test_the_flat_numbers_go_back_into_the_three_panels(self):
-        run = compute_metrics(fake_activations(layers=2))
-        entries = to_layer_analysis(run)
-
-        self.assertEqual([entry.layer_index for entry in entries], [0, 1])
-        first = entries[0]
-        self.assertEqual(
-            first.activation_metrics["kurtosis"], run.layers[0].metrics["kurtosis"]
-        )
-        self.assertEqual(
-            first.attention_metrics["sink_mass"], run.layers[0].metrics["sink_mass"]
-        )
-        self.assertEqual(
-            first.contribution_metrics["logit_shift_rms"],
-            run.layers[0].metrics["logit_shift_rms"],
-        )
-        self.assertEqual(first.top_tokens, run.layers[0].top_tokens)
-
 
 class RegistrationLimitTests(unittest.TestCase):
     def tearDown(self):

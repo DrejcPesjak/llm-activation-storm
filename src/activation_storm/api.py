@@ -14,7 +14,7 @@ import torch
 
 from .cross_inspect import CrossInspectStore
 from . import running
-from .metrics import needs_attention, needs_logits, to_layer_analysis
+from .metrics import needs_attention, needs_logits
 from .saving import save_run
 from .types import FlowStep
 
@@ -56,13 +56,13 @@ def build_flow_steps(activations) -> list[FlowStep]:
             steps.append(
                 FlowStep(
                     step_index=len(steps),
-                    layer_index=layer,
-                    stage_id=stage_id,
+                    layer=layer,
+                    stage=stage_id,
                     stage_label=STAGE_LABELS[stage_id],
                     rows=int(field.shape[0]),
                     cols=int(field.shape[1]),
                     scale=round(scale, 6),
-                    encoded_field=encode_signed_field(field, scale),
+                    pixels=encode_signed_field(field, scale),
                 )
             )
     return steps
@@ -90,23 +90,9 @@ class ActivationStormApp:
         return {"models": models, "default_model": default_model}
 
     def analyze(self, payload: dict) -> dict:
-        """The pictures the browser draws. No measuring, so no attention needed."""
-        model = self._model_for(payload)
-        activations = model.run(
-            payload.get("prompt", ""), include_attention=False, include_logits=False
-        )
-        try:
-            return activations.flow_result(build_flow_steps(activations)).to_dict()
-        finally:
-            activations.release()
-
-    def layer_analysis_payload(self, payload: dict) -> dict:
-        """The per-layer numbers, and the log line that records them."""
+        """Run once, then make every number and picture the page needs."""
         model = self._model_for(payload)
         prompt = payload.get("prompt", "")
-
-        # Work out what the registered metrics actually need before running, so
-        # nothing is captured that nobody is going to look at.
         activations = model.run(
             prompt,
             include_attention=needs_attention(),
@@ -114,23 +100,19 @@ class ActivationStormApp:
         )
         try:
             run_metrics = model.compute_metrics(activations)
-            # The browser reads metrics grouped into three panels, so the flat
-            # numbers are put back into groups on the way out.
-            result = activations.flow_result(
-                build_flow_steps(activations),
-                to_layer_analysis(run_metrics),
-            )
+            steps = build_flow_steps(activations)
             self._save_run(run_metrics)
-            result_dict = result.to_dict()
+            return {
+                "model": activations.model.to_dict(),
+                "tokens": list(activations.tokens),
+                "prompt_token_mask": list(activations.prompt_token_mask),
+                "target_position": activations.target_position,
+                "target_token": activations.target_token,
+                "steps": [step.to_dict() for step in steps],
+                "layers": [layer.to_dict() for layer in run_metrics.layers],
+            }
         finally:
             activations.release()
-
-        return {
-            "target_position": result_dict["target_position"],
-            "target_token_id": result_dict["target_token_id"],
-            "target_token": result_dict["target_token"],
-            "layer_analysis": result_dict["layer_analysis"],
-        }
 
     def _model_for(self, payload: dict):
         model_id = payload.get("model_id")
@@ -209,7 +191,7 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
-        if path not in {"/api/analyze", "/api/layer-analysis", "/api/cross-inspect/analyze"}:
+        if path not in {"/api/analyze", "/api/cross-inspect/analyze"}:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
             return
 
@@ -221,8 +203,6 @@ class ActivationStormHandler(BaseHTTPRequestHandler):
                 result = self.app.analyze(payload)
             elif path == "/api/cross-inspect/analyze":
                 result = self.app.cross_inspect_analyze_payload(payload)
-            else:
-                result = self.app.layer_analysis_payload(payload)
             self._send_json(HTTPStatus.OK, result)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})

@@ -165,29 +165,29 @@ class ApiTests(unittest.TestCase):
     def test_analyze_returns_serializable_payload(self):
         payload = self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
         self.assertEqual(payload['tokens'], ['hello'])
-        self.assertEqual(payload['steps'][0]['stage_id'], 'embeddings')
-        self.assertEqual(payload['steps'][1]['stage_id'], 'attn_out')
+        self.assertEqual(payload['prompt_token_mask'], [True])
+        self.assertEqual(payload['steps'][0]['stage'], 'embeddings')
+        self.assertEqual(payload['steps'][1]['stage'], 'attn_out')
         self.assertEqual(payload['steps'][0]['rows'], 1)
         self.assertEqual(payload['target_position'], 1)
         self.assertEqual(payload['target_token'], 'hello')
-        self.assertEqual(payload['layer_analysis'], [])
-        self.assertEqual(self.fake_adapter.include_attention_calls[-1], False)
-        self.assertEqual(self.fake_adapter.include_logits_calls[-1], False)
-        self.assertEqual(list((Path(self.tempdir.name) / 'logs').glob('*')), [])
-
-    def test_layer_analysis_payload_returns_analysis_only(self):
-        payload = self.app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
-        self.assertEqual(payload['target_token'], 'hello')
-        self.assertEqual(payload['layer_analysis'][0]['top_tokens'][0]['token'], 'world')
-        self.assertEqual(payload['layer_analysis'][1]['layer_index'], 1)
-        self.assertEqual(payload['layer_analysis'][0]['activation_metrics']['kurtosis'], 2.5)
+        self.assertEqual(payload['layers'][0]['top_tokens'][0]['token'], 'world')
+        self.assertEqual(payload['layers'][1]['layer'], 1)
+        self.assertEqual(payload['layers'][0]['metrics']['kurtosis'], 2.5)
         self.assertEqual(self.fake_adapter.include_attention_calls[-1], True)
         self.assertEqual(self.fake_adapter.include_logits_calls[-1], True)
+        self.assertEqual(list((Path(self.tempdir.name) / 'logs').glob('*')), [])
 
-    def test_layer_analysis_payload_saves_the_run(self):
+    def test_one_analyze_is_one_forward_pass(self):
+        self.app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+
+        self.assertEqual(len(self.fake_adapter.include_attention_calls), 1)
+        self.assertEqual(len(self.fake_adapter.include_logits_calls), 1)
+
+    def test_analyze_saves_the_run_when_logging_is_enabled(self):
         app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
 
-        payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
+        payload = app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         self.assertEqual(payload['target_token'], 'hello')
         files = list(self.log_dir.glob('metrics_*.jsonl'))
@@ -204,14 +204,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(record['layers'][0]['layer'], 0)
         self.assertEqual(record['layers'][0]['metrics']['kurtosis'], 2.5)
 
-    def test_analyze_does_not_save_a_run(self):
-        app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
-
-        app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
-
-        self.assertEqual(list(self.log_dir.glob('*.jsonl')), [])
-
-    def test_saving_failure_does_not_break_layer_analysis(self):
+    def test_saving_failure_does_not_break_analysis(self):
         """A log the app cannot write must not take the answer away."""
         app = ActivationStormApp(
             static_dir=self.static_dir,
@@ -221,7 +214,7 @@ class ApiTests(unittest.TestCase):
             log_dir=self.static_dir / 'index.html',
         )
 
-        payload = app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
+        payload = app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         self.assertEqual(payload['target_token'], 'hello')
 
@@ -236,7 +229,7 @@ class ApiTests(unittest.TestCase):
 
     def test_cross_inspect_runs_payload_reads_logged_metrics(self):
         app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
-        app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
+        app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
 
         payload = app.cross_inspect_runs_payload()
 
@@ -248,8 +241,8 @@ class ApiTests(unittest.TestCase):
 
     def test_cross_inspect_analyze_payload_aggregates_selection(self):
         app = ActivationStormApp(static_dir=self.static_dir, registry={'tl:fake': self.fake_adapter}, save_runs=True, log_dir=self.log_dir)
-        app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'hello'})
-        app.layer_analysis_payload({'model_id': 'tl:fake', 'prompt': 'world'})
+        app.analyze({'model_id': 'tl:fake', 'prompt': 'hello'})
+        app.analyze({'model_id': 'tl:fake', 'prompt': 'world'})
 
         # Runs now carry a generated id, so ask the page which runs it can see
         # rather than guessing a file name and line number.
@@ -307,7 +300,7 @@ class PictureBuilderTests(unittest.TestCase):
         steps = build_flow_steps(self.activations(FULL_STAGE_SEQUENCE))
 
         self.assertEqual(
-            [step.stage_id for step in steps],
+            [step.stage for step in steps],
             ['embeddings', *FULL_STAGE_SEQUENCE[1:], *FULL_STAGE_SEQUENCE[1:]],
         )
         self.assertEqual(
@@ -315,18 +308,18 @@ class PictureBuilderTests(unittest.TestCase):
             ['EMB', 'ATTN', 'RESID', 'MLP', 'RESID'],
         )
         self.assertEqual([step.step_index for step in steps], list(range(9)))
-        self.assertEqual((steps[0].layer_index, steps[1].layer_index), (-1, 0))
+        self.assertEqual((steps[0].layer, steps[1].layer), (-1, 0))
         self.assertEqual((steps[0].rows, steps[0].cols), (1, 3))
-        self.assertEqual(list(base64.b64decode(steps[0].encoded_field)), [0, 128, 255])
+        self.assertEqual(list(base64.b64decode(steps[0].pixels)), [0, 128, 255])
 
     def test_pythia_sequence_has_four_steps_per_layer_without_a_fake_stage(self):
         sequence = ['embeddings', 'attn_out', 'mlp_out', 'resid_after_mlp']
         steps = build_flow_steps(self.activations(sequence))
 
         self.assertEqual(len(steps), 1 + (2 * 3))
-        self.assertNotIn('resid_after_attn', [step.stage_id for step in steps])
+        self.assertNotIn('resid_after_attn', [step.stage for step in steps])
         self.assertEqual(
-            [step.stage_id for step in steps[1:4]],
+            [step.stage for step in steps[1:4]],
             ['attn_out', 'mlp_out', 'resid_after_mlp'],
         )
 

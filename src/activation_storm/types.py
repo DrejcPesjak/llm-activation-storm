@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 
 
 @dataclass(frozen=True)
@@ -20,13 +20,13 @@ class ModelInfo:
 @dataclass(frozen=True)
 class FlowStep:
     step_index: int
-    layer_index: int
-    stage_id: str
+    layer: int
+    stage: str
     stage_label: str
     rows: int
     cols: int
     scale: float
-    encoded_field: str
+    pixels: str
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -80,58 +80,3 @@ class RunMetrics:
     target_token: str
     target_token_id: int
     layers: list[LayerNumbers]
-
-
-@dataclass(frozen=True)
-class LayerAnalysis:
-    """One layer's numbers, sorted into the three panels the browser draws.
-
-    Temporary. The measuring code works in flat mappings; this shape only exists
-    because the run page reads `entry[group][name]`, and it goes when that page
-    is rewritten.
-    """
-
-    layer_index: int
-    top_tokens: list[TopToken]
-    activation_metrics: dict[str, float]
-    attention_metrics: dict[str, float]
-    contribution_metrics: dict[str, float]
-
-    def to_dict(self) -> dict:
-        return {
-            "layer_index": self.layer_index,
-            "top_tokens": [token.to_dict() for token in self.top_tokens],
-            "activation_metrics": dict(self.activation_metrics),
-            "attention_metrics": dict(self.attention_metrics),
-            "contribution_metrics": dict(self.contribution_metrics),
-        }
-
-
-@dataclass(frozen=True)
-class FlowAnalysisResult:
-    model: ModelInfo
-    tokens: list[str]
-    hidden_width: int
-    token_limit: int
-    token_limit_applied: bool
-    steps: list[FlowStep]
-    visible_token_mask: list[bool] = field(default_factory=list)
-    target_position: int = -1
-    target_token_id: int | None = None
-    target_token: str = ""
-    layer_analysis: list[LayerAnalysis] = field(default_factory=list)
-
-    def to_dict(self) -> dict:
-        return {
-            "model": self.model.to_dict(),
-            "tokens": self.tokens,
-            "visible_token_mask": self.visible_token_mask,
-            "hidden_width": self.hidden_width,
-            "token_limit": self.token_limit,
-            "token_limit_applied": self.token_limit_applied,
-            "steps": [step.to_dict() for step in self.steps],
-            "target_position": self.target_position,
-            "target_token_id": self.target_token_id,
-            "target_token": self.target_token,
-            "layer_analysis": [entry.to_dict() for entry in self.layer_analysis],
-        }

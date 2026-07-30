@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import torch
 
 from ..activations import Activations
-from ..types import LayerAnalysis, LayerNumbers, RunMetrics
+from ..types import LayerNumbers, RunMetrics
 
 
 NOT_AVAILABLE = float("nan")
@@ -175,33 +175,6 @@ def _values_for_layer(
                 else _round(info.function(current_logits, previous_logits))
             )
     return values
-
-
-def grouped_metrics(layer: LayerNumbers) -> dict:
-    """Sort one layer's flat numbers back into the three panels.
-
-    Temporary. The browser reads metrics as `entry[group][name]`, so the flat
-    mapping has to be put back into groups before it goes out over HTTP. This
-    goes away when the run page is rewritten.
-    """
-    return {
-        f"{group}_metrics": {
-            name: layer.metrics[name] for name in metric_names(group)
-        }
-        for group in GROUPS
-    }
-
-
-def to_layer_analysis(run_metrics: RunMetrics) -> list[LayerAnalysis]:
-    """The grouped shape the web layer still expects. Temporary, see above."""
-    return [
-        LayerAnalysis(
-            layer_index=layer.layer,
-            top_tokens=layer.top_tokens,
-            **grouped_metrics(layer),
-        )
-        for layer in run_metrics.layers
-    ]
 
 
 def _round(value: float) -> float:

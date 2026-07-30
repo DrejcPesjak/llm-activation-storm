@@ -1,6 +1,6 @@
 const state = {
   payload: null,
-  layerAnalysis: [],
+  layers: [],
   models: [],
   allTextures: [],
   visibleTextures: [],
@@ -127,11 +127,11 @@ function activeTexture() {
 }
 
 function familyForStep(step) {
-  return STAGE_FAMILY[step.stage_id] || "resid";
+  return STAGE_FAMILY[step.stage] || "resid";
 }
 
 function layerDisplayIndex(step) {
-  return step.layer_index + 1;
+  return step.layer + 1;
 }
 
 function stepTitle(step) {
@@ -151,7 +151,7 @@ function visibleTokenMask() {
   if (!state.payload?.tokens?.length) {
     return [];
   }
-  const mask = state.payload.visible_token_mask;
+  const mask = state.payload.prompt_token_mask;
   if (Array.isArray(mask) && mask.length === state.payload.tokens.length) {
     return mask;
   }
@@ -219,7 +219,7 @@ function createTextureCanvas(step, bytes) {
 }
 
 function createTexture(step) {
-  const bytes = base64ToBytes(step.encoded_field);
+  const bytes = base64ToBytes(step.pixels);
   const { canvas, hotspots } = createTextureCanvas(step, bytes);
   return { ...step, canvas, hotspots, sourceBytes: bytes, fullRows: step.rows };
 }
@@ -276,11 +276,11 @@ function renderTokenStrip() {
   });
 }
 
-function layerAnalysisMap() {
-  if (!state.layerAnalysis?.length) {
+function layerMap() {
+  if (!state.layers?.length) {
     return new Map();
   }
-  return new Map(state.layerAnalysis.map((entry) => [entry.layer_index, entry]));
+  return new Map(state.layers.map((entry) => [entry.layer, entry]));
 }
 
 function renderLogitList(container, topTokens, emptyText) {
@@ -369,26 +369,26 @@ function renderDepthList(container, entries, activeLayerIndex) {
     return;
   }
 
-  const maxValue = Math.max(...entries.map((entry) => entry.contribution_metrics.logit_shift_rms), 1e-6);
+  const maxValue = Math.max(...entries.map((entry) => entry.metrics.logit_shift_rms), 1e-6);
   entries.forEach((entry) => {
     const row = document.createElement("div");
-    row.className = `depth-row${entry.layer_index === activeLayerIndex ? " active" : ""}`;
+    row.className = `depth-row${entry.layer === activeLayerIndex ? " active" : ""}`;
 
     const value = document.createElement("span");
     value.className = "depth-value";
-    value.textContent = formatMetricValue(entry.contribution_metrics.logit_shift_rms);
+    value.textContent = formatMetricValue(entry.metrics.logit_shift_rms);
 
     const barWrap = document.createElement("div");
     barWrap.className = "depth-bar-wrap";
 
     const bar = document.createElement("div");
     bar.className = "depth-bar";
-    bar.style.height = `${(entry.contribution_metrics.logit_shift_rms / maxValue) * 100}%`;
+    bar.style.height = `${(entry.metrics.logit_shift_rms / maxValue) * 100}%`;
     barWrap.appendChild(bar);
 
     const label = document.createElement("span");
     label.className = "depth-label";
-    label.textContent = `L${String(entry.layer_index + 1).padStart(2, "0")}`;
+    label.textContent = `L${String(entry.layer + 1).padStart(2, "0")}`;
 
     row.appendChild(value);
     row.appendChild(barWrap);
@@ -412,7 +412,7 @@ function metricTrendSpecs() {
 
 function extractMetricSeries(entries, spec) {
   return entries.map((entry) => {
-    const value = entry?.[spec.group]?.[spec.key];
+    const value = entry?.metrics?.[spec.key];
     if (value == null || Number.isNaN(value)) {
       return Number.NaN;
     }
@@ -582,13 +582,13 @@ function renderAnalysisPanels() {
     renderLogitList(elements.logitsList, [], "No LogitLens data available.");
     renderMetricGrid(elements.metricsGrid, null, [], "No activation metrics available.");
     renderMetricGrid(elements.attentionGrid, null, [], "No attention metrics available.");
-    renderDepthList(elements.depthList, state.layerAnalysis || [], -1);
-    renderMetricTrends(elements.metricTrends, state.layerAnalysis || [], -1);
+    renderDepthList(elements.depthList, state.layers || [], -1);
+    renderMetricTrends(elements.metricTrends, state.layers || [], -1);
     return;
   }
 
-  const layerIndex = Math.max(active.layer_index, 0);
-  const layerEntry = layerAnalysisMap().get(layerIndex) || null;
+  const layerIndex = Math.max(active.layer, 0);
+  const layerEntry = layerMap().get(layerIndex) || null;
   const topTokens = layerEntry?.top_tokens || [];
   const targetToken = state.payload.target_token === " " ? "␠" : state.payload.target_token;
   const isFinalLayer = state.payload.model && layerIndex === (state.payload.model.layer_count - 1);
@@ -598,7 +598,7 @@ function renderAnalysisPanels() {
   renderLogitList(
     elements.logitsList,
     topTokens,
-    state.layerAnalysis.length ? "No LogitLens data for the current layer." : "Computing LogitLens and metrics…",
+    state.layers.length ? "No LogitLens data for the current layer." : "Computing LogitLens and metrics…",
   );
   elements.metricsMeta.textContent = `Layer ${layerIndex + 1}`;
   elements.attentionMeta.textContent = `Layer ${layerIndex + 1}`;
@@ -606,65 +606,39 @@ function renderAnalysisPanels() {
   elements.trendMeta.textContent = `Current marker: Layer ${layerIndex + 1}`;
   renderMetricGrid(
     elements.metricsGrid,
-    layerEntry?.activation_metrics,
+    layerEntry?.metrics,
     [
       { key: "layer_variance", label: "Layer Variance", decimals: 2, description: "How much the layer residual values vary overall, which is a simple depth-growth proxy." },
       { key: "kurtosis", label: "Kurtosis", decimals: 2, description: "How uneven the channel magnitudes are, with higher values meaning stronger outlier channels." },
       { key: "top_energy_share", label: "Top 1% Energy", decimals: 1, description: "How much of the layer energy sits in the strongest 1% of channels." },
       { key: "participation_ratio", label: "Participation", decimals: 2, description: "Roughly how many dimensions are carrying meaningful signal here." },
     ],
-    state.layerAnalysis.length ? "No activation metrics for the current layer." : "Computing activation metrics…",
+    state.layers.length ? "No activation metrics for the current layer." : "Computing activation metrics…",
   );
   renderMetricGrid(
     elements.attentionGrid,
-    layerEntry?.attention_metrics,
+    layerEntry?.metrics,
     [
       { key: "mean_entropy", label: "Mean Entropy", decimals: 2, description: "How spread out attention is across source tokens, averaged over heads and query positions." },
       { key: "sink_mass", label: "Sink Mass", decimals: 2, description: "How much attention flows into the first token on average, a common sink location." },
       { key: "sink_head_ratio", label: "Sink Heads", decimals: 1, description: "Percent of attention rows whose top target is the first token." },
     ],
-    state.layerAnalysis.length ? "No attention metrics for the current layer." : "Computing attention metrics…",
+    state.layers.length ? "No attention metrics for the current layer." : "Computing attention metrics…",
   );
-  if (layerEntry?.activation_metrics) {
+  if (layerEntry?.metrics) {
     const energyCard = elements.metricsGrid.querySelectorAll(".metric-value")[2];
     if (energyCard) {
-      energyCard.textContent = formatMetricValue(layerEntry.activation_metrics.top_energy_share * 100, 1, "%");
+      energyCard.textContent = formatMetricValue(layerEntry.metrics.top_energy_share * 100, 1, "%");
     }
   }
-  if (layerEntry?.attention_metrics) {
+  if (layerEntry?.metrics) {
     const attentionValues = elements.attentionGrid.querySelectorAll(".metric-value");
     if (attentionValues[2]) {
-      attentionValues[2].textContent = formatMetricValue(layerEntry.attention_metrics.sink_head_ratio * 100, 1, "%");
+      attentionValues[2].textContent = formatMetricValue(layerEntry.metrics.sink_head_ratio * 100, 1, "%");
     }
   }
-  renderDepthList(elements.depthList, state.layerAnalysis || [], layerIndex);
-  renderMetricTrends(elements.metricTrends, state.layerAnalysis || [], layerIndex);
-}
-
-async function loadLayerAnalysis(requestToken) {
-  try {
-    const payload = await fetchJson("/api/layer-analysis", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model_id: elements.modelSelect.value,
-        prompt: elements.promptInput.value,
-        include_special_tokens: true,
-      }),
-    });
-
-    if (requestToken !== state.analysisRequestToken || !state.payload) {
-      return;
-    }
-    state.layerAnalysis = payload.layer_analysis || [];
-    renderAnalysisPanels();
-  } catch (_error) {
-    if (requestToken !== state.analysisRequestToken) {
-      return;
-    }
-    state.layerAnalysis = [];
-    renderAnalysisPanels();
-  }
+  renderDepthList(elements.depthList, state.layers || [], layerIndex);
+  renderMetricTrends(elements.metricTrends, state.layers || [], layerIndex);
 }
 
 function updateVisibleSteps(preferredStepIndex = null) {
@@ -823,11 +797,11 @@ function drawBackdrop(context, width, height) {
 }
 
 function groupKey(step) {
-  return step.stage_id === "embeddings" ? "embeddings" : `layer-${step.layer_index}`;
+  return step.stage === "embeddings" ? "embeddings" : `layer-${step.layer}`;
 }
 
 function groupLabel(step) {
-  return step.stage_id === "embeddings" ? "EMB" : `L${String(layerDisplayIndex(step)).padStart(2, "0")}`;
+  return step.stage === "embeddings" ? "EMB" : `L${String(layerDisplayIndex(step)).padStart(2, "0")}`;
 }
 
 function buildOverviewLayout(steps, overview) {
@@ -844,7 +818,7 @@ function buildOverviewLayout(steps, overview) {
     }
   });
 
-  const embeddingGapBonus = steps.some((step) => step.stage_id === "embeddings") ? (EMBEDDING_GROUP_GAP - GROUP_GAP) : 0;
+  const embeddingGapBonus = steps.some((step) => step.stage === "embeddings") ? (EMBEDDING_GROUP_GAP - GROUP_GAP) : 0;
   const totalGap = (Math.max(steps.length - 1, 0) * PANEL_GAP) + (groupBreakCount * GROUP_GAP) + embeddingGapBonus + EMBEDDING_LABEL_OFFSET;
   const unitWidth = Math.max((overview.width - totalGap) / Math.max(steps.length, 1), 3.5);
   const positions = [];
@@ -895,7 +869,7 @@ function drawOverview(context, overview) {
       context.globalAlpha = 1;
       context.fillStyle = "rgba(228, 243, 255, 0.52)";
       context.font = "11px IBM Plex Sans";
-      const labelX = step.stage_id === "embeddings" ? x - EMBEDDING_LABEL_OFFSET + 2 : x;
+      const labelX = step.stage === "embeddings" ? x - EMBEDDING_LABEL_OFFSET + 2 : x;
       context.fillText(groupLabel(step), labelX, overview.y + 14);
     }
   });
@@ -1037,12 +1011,14 @@ async function analyzePrompt() {
       body: JSON.stringify({
         model_id: elements.modelSelect.value,
         prompt: elements.promptInput.value,
-        include_special_tokens: true,
       }),
     });
 
+    if (requestToken !== state.analysisRequestToken) {
+      return;
+    }
     state.payload = payload;
-    state.layerAnalysis = [];
+    state.layers = payload.layers || [];
     state.allTextures = payload.steps.map(createTexture);
     renderTokenStrip();
     renderAnalysisPanels();
@@ -1053,14 +1029,16 @@ async function analyzePrompt() {
     resizeCanvas();
     updateVisibleSteps();
     setStatus("Ready", "ready");
-    loadLayerAnalysis(requestToken);
   } catch (error) {
+    if (requestToken !== state.analysisRequestToken) {
+      return;
+    }
     setStatus("Error", "busy");
     elements.stepLabel.textContent = `Step: ${error.message}`;
     elements.stepCounter.textContent = "0 / 0";
     elements.analysisNote.textContent = "";
     state.payload = null;
-    state.layerAnalysis = [];
+    state.layers = [];
     state.allTextures = [];
     state.visibleTextures = [];
     renderAnalysisPanels();
