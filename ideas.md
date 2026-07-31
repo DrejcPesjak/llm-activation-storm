@@ -21,17 +21,17 @@
 - [ ] Input checking (no empty strings, strip whitespace, etc)
 - [ ] Multi-token generation
     - Its still just a single matrix of activations (per layer)
-- [ ] Decouple code from dashboard (all actions should be callable from command line / scripts)
+- [x] Decouple code from dashboard (all actions should be callable from command line / scripts)
 - [x] Add ipynb support (so it can be run on Google Colab or Kaggle):
     - [x] notebooks for simple and advanced code API usage
     - [x] 1 notebook, dashboard spinup (serve_kernel_port_as_iframe, or serve_kernel_port_as_window)
-- [ ] Batch prompts 
-    - [ ] load files with multiple prompts (one per line, jsonl, txt, etc)
-    - [ ] visualize one or average over multiple prompts
-    - [ ] save metrics only / or also activations for later inspection
-    - [ ] new subfolder for batch run (in cross-inspect)
+- [x] Batch prompts 
+    - [x] load files with multiple prompts (one per line, jsonl, txt, etc) - txt only, no jsonl yet
+    - [x] visualize one or average over multiple prompts
+    - [x] save metrics only / or also activations for later inspection
+    - [x] new subfolder for batch run (in cross-inspect) - done as `batch_id` field + own log file, no subfolder (files get moved/merged, folders don't survive that)
 - [ ] Easy add metrics to dashboard
-    - [ ] standardize metric interface
+    - [x] standardize metric interface
     - [ ] use writes code for metric in dashboard itself
     - [ ] save / cache metric code for later reuse (loads automatically next session)
 - [x] Add activation metrics:
@@ -61,5 +61,47 @@
     - [ ] Allow archive of logs (just move to some outside folder)
     - [ ] Allow hidden selection
         - "The hidden-selection feature broke in commit dc94020. Selection state still persists, but selectedRunIds() and selectedGroupRunIds() were changed to consider only visibleRuns(). Consequently, hidden selections are excluded from counters, validation, and analysis payloads. That was an incorrect interpretation of filters as analysis scope."
+
+## Cleanup after the A-D redesign
+
+- [x] delete `src/main.py` (dead)
+- [ ] v1 logs - stop carrying two formats
+    - [ ] script to convert the old logs to v2 (work on a copy)
+    - [ ] generate `run_id`s for the converted records
+    - [ ] delete `_read_version_1`, `VERSION_1_GROUPS`, `legacy_name` from saving.py + their tests
+    - no model rerun needed, the numbers are already in the file
+    - `rendered_prompt` / `prompt_token_mask` / `target_token_id` never existed in v1, write null (nothing reads them back anyway)
+    - compare page doesn't use any of the fields that get lost
+- [ ] move the math from `analysis_metrics.py` into `metrics/*.py`, then delete it
+    - [ ] fix the imports in test_capture.py
+    - keep the weakref one-pass cache in attention.py (~180ms/prompt at 200 tokens)
+    - copy the ndim handling too
+- [ ] model discovery - only `tl` built in, everything else custom
+    - [ ] rename `models/gemma3_small.py` -> `custom_gemma3_novision.py`
+    - [ ] drop it from the builders list in `build_registry`
+    - [ ] document the rule: custom model files are `custom_*.py` with `build_model_files()`
+    - [ ] fix target-design.md §7 (shows `my_finetune.py`, no prefix)
+    - [ ] show broken custom files in the model dropdown, not just stdout
+    - model id comes from `build_model_files()` not the filename, so old logs still match
+- [ ] batch should actually batch (batch size 1 forever right now)
+    - [ ] batched forward pass in both model files
+    - [ ] give the metrics a real batch dim
+    - [ ] save_run in batch form, one call for N records
+    - careful: `compute_participation_ratio` reshapes >2D into one matrix and `compute_activation_kurtosis` averages over all leading dims - batched, they give one number for the whole batch
+    - keep pictures out of the batch path, the base64 strings accumulate
+- [ ] memory (do before batching)
+    - [ ] stop `capture._detach_hidden` upcasting to fp32 - gemma holds 2x what TL does
+    - [ ] drop the `.float()` in `Activations.selected()`
+    - [ ] memoise `selected()` - `resid_after_mlp` gets copied twice per layer in the web path
+    - the derived copies are transient, so the upcast is the real cost, not duplication
+- [ ] test `analyze()` (nothing covers it)
+- [ ] `scale` - use it or stop sending it
+    - computed per step and never read by app.js, so every layer is coloured relative to its own 99.5th percentile
+- [ ] docs
+    - [x] README points at `TL_MODEL_SPECS` in `adapters.py` (deleted)
+    - [x] AGENTS.md points at `cross_inspect.py` and `python -m src.activation_storm`
+    - [x] delete `img/screenshot_2026-03-26.png` and `_2026-03-28.png` (unreferenced)
+    - [ ] clean out tmp/
+- [ ] frontend tests (2100 lines, zero tests, `fetchJson`/`setStatus` duplicated in app.js and compare.js)
 
 ## Third phase - AutoML using activation metrics
