@@ -59,5 +59,7 @@
     - [x] Less bold text
     - [ ] Allow delete of logs
     - [ ] Allow archive of logs (just move to some outside folder)
+    - [ ] Allow hidden selection
+        - "The hidden-selection feature broke in commit dc94020. Selection state still persists, but selectedRunIds() and selectedGroupRunIds() were changed to consider only visibleRuns(). Consequently, hidden selections are excluded from counters, validation, and analysis payloads. That was an incorrect interpretation of filters as analysis scope."
 
 ## Third phase - AutoML using activation metrics
