@@ -33,7 +33,12 @@ class NotebookTests(unittest.TestCase):
             },
         )
 
-    def test_code_cells_compile_and_have_no_saved_output(self):
+    def test_code_cells_compile(self):
+        """Every code cell must be valid Python.
+
+        Saved output is allowed on purpose -- these notebooks are meant to be
+        readable on GitHub without running them first.
+        """
         for path in sorted(NOTEBOOKS.glob("*.ipynb")):
             with self.subTest(notebook=path.name):
                 notebook = json.loads(path.read_text(encoding="utf-8"))
@@ -46,8 +51,6 @@ class NotebookTests(unittest.TestCase):
                         source,
                         f"{path.name}:cell-{index}",
                     )
-                    self.assertIsNone(cell["execution_count"])
-                    self.assertEqual(cell["outputs"], [])
 
     def test_examples_cover_the_intended_workflows(self):
         simple = (NOTEBOOKS / "01_simple_library_usage.ipynb").read_text(
