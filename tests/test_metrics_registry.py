@@ -217,9 +217,9 @@ class SharedAttentionPassTests(unittest.TestCase):
         """
         import activation_storm.metrics.attention as attention_module
 
-        real = attention_module.compute_attention_entropy_metrics
+        real = attention_module.attention_entropy_metrics
         with mock.patch.object(
-            attention_module, "compute_attention_entropy_metrics", side_effect=real
+            attention_module, "attention_entropy_metrics", side_effect=real
         ) as spy:
             compute_metrics(fake_activations(layers=4))
 

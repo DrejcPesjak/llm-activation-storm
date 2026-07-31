@@ -72,8 +72,8 @@
     - no model rerun needed, the numbers are already in the file
     - `rendered_prompt` / `prompt_token_mask` / `target_token_id` never existed in v1, write null (nothing reads them back anyway)
     - compare page doesn't use any of the fields that get lost
-- [ ] move the math from `analysis_metrics.py` into `metrics/*.py`, then delete it
-    - [ ] fix the imports in test_capture.py
+- [x] move the math from `analysis_metrics.py` into `metrics/*.py`, then delete it
+    - [x] fix the imports in test_capture.py
     - keep the weakref one-pass cache in attention.py (~180ms/prompt at 200 tokens)
     - copy the ndim handling too
 - [ ] model discovery - only `tl` built in, everything else custom

@@ -13,8 +13,31 @@ import weakref
 
 import torch
 
-from ..analysis_metrics import compute_attention_entropy_metrics
 from .registry import metric
+
+
+def attention_entropy_metrics(attention_probs: torch.Tensor) -> tuple[float, float, float]:
+    """Return entropy and first-token sink statistics for one attention tensor.
+
+    The outputs are mean entropy, mean mass on token 0, and the fraction of
+    attention rows whose top target is token 0, averaged over heads and query
+    positions, following sink/entropy studies:
+    https://proceedings.mlr.press/v202/zhai23a.html
+    """
+
+    probs = attention_probs.float().clamp_min(1e-12)
+    if probs.ndim == 2:
+        probs = probs.unsqueeze(1)
+    if probs.ndim != 3:
+        raise ValueError(f"Expected [heads, query, src] attention tensor, got shape {tuple(probs.shape)}")
+    entropy = -(probs * probs.log()).sum(dim=-1)
+    sink_mass_values = probs[..., 0]
+    sink_heads = probs.argmax(dim=-1) == 0
+    return (
+        float(entropy.mean().item()),
+        float(sink_mass_values.mean().item()),
+        float(sink_heads.float().mean().item()),
+    )
 
 
 # Remembers the last tensor's numbers so the three metrics below share one pass.
@@ -28,7 +51,7 @@ def _stats(attention: torch.Tensor) -> tuple[float, float, float]:
     if _last_tensor is not None and _last_stats is not None and _last_tensor() is attention:
         return _last_stats
 
-    stats = compute_attention_entropy_metrics(attention)
+    stats = attention_entropy_metrics(attention)
     try:
         _last_tensor = weakref.ref(attention)
         _last_stats = stats
