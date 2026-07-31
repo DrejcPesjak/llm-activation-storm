@@ -125,6 +125,13 @@ class ActivationStormApp:
             "models": [model.to_dict() for model in running.list_models()],
             "loaded": current.id if current is not None else None,
             "logging_enabled": self.save_runs,
+            # Model files that were found but could not be used. The page says so,
+            # because a broken file is otherwise invisible unless you happen to be
+            # watching the terminal.
+            "skipped": [
+                {"name": name, "error": error}
+                for name, error in running.skipped_models()
+            ],
         }
 
     def load_model_payload(self, payload: dict) -> dict:

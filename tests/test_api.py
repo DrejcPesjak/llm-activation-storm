@@ -161,6 +161,20 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(payload['loaded'])
         self.assertFalse(payload['logging_enabled'])
         self.assertEqual(payload['models'][0]['stage_sequence'][0], 'embeddings')
+        self.assertEqual(payload['skipped'], [])
+
+    def test_a_model_file_that_could_not_be_used_reaches_the_page(self):
+        """Printing it to the terminal is not enough -- nobody is watching it."""
+        from activation_storm import running
+
+        with mock.patch.object(
+            running, 'skipped_models', return_value=[('custom_broken', 'RuntimeError: boom')]
+        ):
+            payload = self.app.models_payload()
+
+        self.assertEqual(
+            payload['skipped'], [{'name': 'custom_broken', 'error': 'RuntimeError: boom'}]
+        )
 
     def test_load_and_unload_are_explicit(self):
         payload = self.app.load_model_payload({'name': 'tl:fake'})

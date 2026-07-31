@@ -48,6 +48,7 @@ const elements = {
   metricTrends: document.getElementById("metric-trends"),
   statusPill: document.getElementById("status-pill"),
   modelMeta: document.getElementById("model-meta"),
+  skippedModels: document.getElementById("skipped-models"),
   canvas: document.getElementById("storm-canvas"),
   toggleEmb: document.getElementById("toggle-emb"),
   toggleAttn: document.getElementById("toggle-attn"),
@@ -1126,10 +1127,28 @@ function render() {
   drawDetail(context, detail);
 }
 
+function renderSkippedModels(skipped) {
+  const line = elements.skippedModels;
+  if (!line) {
+    return;
+  }
+  if (!skipped.length) {
+    line.hidden = true;
+    line.textContent = "";
+    return;
+  }
+  const described = skipped
+    .map((entry) => `${entry.name}.py (${entry.error})`)
+    .join(", ");
+  line.textContent = `Skipped ${skipped.length === 1 ? "model file" : "model files"}: ${described}`;
+  line.hidden = false;
+}
+
 async function loadModels() {
   const payload = await fetchJson("/api/models");
   state.models = payload.models;
   state.loggingEnabled = Boolean(payload.logging_enabled);
+  renderSkippedModels(payload.skipped || []);
   if (!state.loggingEnabled) {
     elements.saveRun.checked = false;
     elements.saveActivations.checked = false;

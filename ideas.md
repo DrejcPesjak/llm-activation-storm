@@ -81,7 +81,7 @@
     - [x] drop it from the builders list in `build_registry`
     - [x] document the rule: custom model files are `custom_*.py` with `build_model_files()`
     - [x] fix target-design.md §7 (shows `my_finetune.py`, no prefix)
-    - [ ] show broken custom files in the model dropdown, not just stdout
+    - [x] show broken custom files in the model dropdown, not just stdout
     - model id comes from `build_model_files()` not the filename, so old logs still match
 - [ ] batch should actually batch (batch size 1 forever right now)
     - [ ] batched forward pass in both model files

@@ -14,6 +14,9 @@ from .base import ModelFile
 # the same path an app model takes, and it is exercised on every start.
 CUSTOM_PREFIX = "custom_"
 
+# Files that were found but could not be used, from the last registry build.
+_SKIPPED: list[tuple[str, str]] = []
+
 
 def prefixed_name(source: str, model_id: str) -> str:
     """`tl:gpt2-small`, `custom:gemma-3-4b-it`.
@@ -61,6 +64,16 @@ def find_custom_modules():
     return loaded, failed
 
 
+def skipped_model_files() -> list[tuple[str, str]]:
+    """The model files that were found but could not be used, and why.
+
+    Kept from the last `build_registry()` so the app can say so on the page.
+    Printing alone was not enough -- nobody reads the terminal the server
+    happens to be running in.
+    """
+    return list(_SKIPPED)
+
+
 def build_registry(loaded_model: LoadedModel | None = None) -> dict[str, ModelFile]:
     """Build the full model list, keyed by prefixed name."""
     loaded_model = loaded_model if loaded_model is not None else LoadedModel()
@@ -73,6 +86,7 @@ def build_registry(loaded_model: LoadedModel | None = None) -> dict[str, ModelFi
     # Everything else in this folder joins the list by being found, which is what
     # makes "add a model by adding one file" true.
     loaded, failed = find_custom_modules()
+    _SKIPPED[:] = failed
     for module_name, error in failed:
         print(f"Skipped custom model file {module_name}.py: {error}")
     for module_name, module in loaded:

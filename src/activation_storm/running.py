@@ -39,6 +39,14 @@ def models() -> dict:
         return _MODELS
 
 
+def skipped_models() -> list[tuple[str, str]]:
+    """Model files that were found but could not be used, and why."""
+    models()  # make sure the list has been built at least once
+    from .models.find import skipped_model_files
+
+    return skipped_model_files()
+
+
 def list_models() -> list[ModelInfo]:
     """Describe every model, without putting any of them in memory."""
     return [model_file.model_info() for model_file in models().values()]

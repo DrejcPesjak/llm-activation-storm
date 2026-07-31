@@ -206,6 +206,14 @@ h1 {
   margin-top: 4px;
 }
 
+/* Model files that were found but could not be used. Hidden unless there are any. */
+.skipped-models {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--active);
+}
+
 .model-actions .model-action-button {
   width: 100%;
   min-height: 42px;
