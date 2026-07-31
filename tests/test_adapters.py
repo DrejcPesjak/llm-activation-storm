@@ -14,7 +14,7 @@ from activation_storm.loaded_model import LoadedModel
 from activation_storm.saving import legacy_name
 from activation_storm.models import find
 from activation_storm.models.find import find_custom_modules, prefixed_name
-from activation_storm.models.gemma3_small import Gemma3SmallModel
+from activation_storm.models.custom_gemma3_novision import Gemma3SmallModel
 from activation_storm.models.transformer_lens import (
     PARALLEL_TL_STAGE_SEQUENCE,
     TL_MODEL_SPECS,
@@ -141,13 +141,23 @@ class ModelNameTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
 
 
+# The Gemma file ships with the app but is found the same way a user's own file
+# is, so it turns up in every discovery result.
+SHIPPED_CUSTOM_MODULE = "custom_gemma3_novision"
+
+
 class CustomModelDiscoveryTests(unittest.TestCase):
-    def test_no_custom_files_is_not_an_error(self):
+    def loaded_names(self, loaded):
+        return [name for name, _module in loaded]
+
+    def test_the_model_file_that_ships_with_the_app_is_found(self):
+        """Gemma goes through discovery too, so this path runs on every start."""
         loaded, failed = find_custom_modules()
-        self.assertEqual(loaded, [])
+
+        self.assertIn(SHIPPED_CUSTOM_MODULE, self.loaded_names(loaded))
         self.assertEqual(failed, [])
 
-    def test_a_broken_custom_file_is_skipped_and_reported(self):
+    def test_a_broken_custom_file_is_skipped_and_the_others_still_load(self):
         models_dir = Path(find.__file__).parent
         broken = models_dir / "custom_broken_for_test.py"
         broken.write_text("raise RuntimeError('deliberately broken')\n")
@@ -155,33 +165,36 @@ class CustomModelDiscoveryTests(unittest.TestCase):
             loaded, failed = find_custom_modules()
         finally:
             broken.unlink()
-        self.assertEqual(loaded, [])
+
         self.assertEqual(len(failed), 1)
         module_name, error = failed[0]
         self.assertEqual(module_name, "custom_broken_for_test")
         self.assertIn("deliberately broken", error)
+        # the promise: one bad file does not take the good ones with it
+        self.assertIn(SHIPPED_CUSTOM_MODULE, self.loaded_names(loaded))
 
     def test_a_dropped_in_model_file_shows_up_in_the_model_list(self):
         """Adding a model means adding one file. Nothing else."""
         with temporary_custom_file(WORKING_CUSTOM_FILE):
             loaded, failed = find_custom_modules()
             self.assertEqual(failed, [])
-            self.assertEqual([name for name, _module in loaded], ["custom_for_test"])
+            self.assertIn("custom_for_test", self.loaded_names(loaded))
 
             registry = find.build_registry()
 
         self.assertIn("custom:my-finetune", registry)
         self.assertEqual(registry["custom:my-finetune"].model_info().label, "My Finetune")
-        # and it did not disturb the built-in ones
+        # and it disturbed neither the stock models nor the shipped custom one
         self.assertIn("tl:gpt2-small", registry)
+        self.assertIn("custom:gemma-3-4b-it", registry)
 
     def test_a_file_with_nothing_to_add_is_reported_rather_than_ignored(self):
         with temporary_custom_file("VALUE = 1\n"):
             loaded, failed = find_custom_modules()
 
-        self.assertEqual(loaded, [])
         self.assertEqual(len(failed), 1)
         self.assertIn("build_model_files", failed[0][1])
+        self.assertIn(SHIPPED_CUSTOM_MODULE, self.loaded_names(loaded))
 
 
 class LegacyNameTests(unittest.TestCase):

@@ -450,14 +450,14 @@ the API — it is the other way around.
 
 ## 7. Adding a model
 
-Drop one file into `models/`. Nothing else.
+Drop one file into `models/`, named `custom_*.py`. Nothing else.
 
 ```python
-# models/my_finetune.py
+# models/custom_my_finetune.py
 from .base import ModelFile
 
 class MyFinetune(ModelFile):
-    name = "my-finetune"          # becomes "custom:my-finetune"
+    model_id = "my-finetune"      # becomes "custom:my-finetune"
     label = "My Fine-tune"
 
     def describe(self) -> ModelDescription: ...
@@ -465,21 +465,31 @@ class MyFinetune(ModelFile):
     def unload(self) -> None: ...
     def architecture_text(self) -> str: ...
     def run(self, prompt: str, *, include_attention: bool) -> Activations: ...
+
+
+def build_model_files():
+    return [(MyFinetune.model_id, lambda loaded, name: MyFinetune(loaded, name))]
 ```
 
 `models/base.py` defines `ModelFile` with those five methods and nothing else.
 
+The `custom_` prefix is the rule, not a suggestion: a file without it is never looked at.
+The `build_model_files()` function is how the file hands its models over — a
+`custom_*.py` without one is reported by name and skipped, rather than silently doing
+nothing.
+
 `models/find.py`:
-- imports every `*.py` in `models/` except `base.py` and `find.py`
-- collects every `ModelFile` subclass
-- adds the prefix: files that come from `transformer_lens.py` get `tl:`, everything else
-  gets `custom:`
+- imports every `custom_*.py` in `models/`, each one on its own, so a broken file cannot
+  stop the others
+- takes what each one's `build_model_files()` returns
+- adds the prefix: only `transformer_lens.py` is built in and gets `tl:`; everything
+  found this way gets `custom:`, including the Gemma file that ships with the app
 - raises a clear error if two files claim the same name
 
 Rules for `describe()`:
 - must not load weights
 - `transformer_lens.py` reads from a hand-edited list of specs, kept easy to edit
-- `gemma3_small.py` may read the model config (cheap), but not the weights
+- `custom_gemma3_novision.py` may read the model config (cheap), but not the weights
 
 Rules for `run()`:
 - one forward pass only

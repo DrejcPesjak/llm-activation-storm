@@ -77,10 +77,10 @@
     - keep the weakref one-pass cache in attention.py (~180ms/prompt at 200 tokens)
     - copy the ndim handling too
 - [ ] model discovery - only `tl` built in, everything else custom
-    - [ ] rename `models/gemma3_small.py` -> `custom_gemma3_novision.py`
-    - [ ] drop it from the builders list in `build_registry`
-    - [ ] document the rule: custom model files are `custom_*.py` with `build_model_files()`
-    - [ ] fix target-design.md §7 (shows `my_finetune.py`, no prefix)
+    - [x] rename `models/gemma3_small.py` -> `custom_gemma3_novision.py`
+    - [x] drop it from the builders list in `build_registry`
+    - [x] document the rule: custom model files are `custom_*.py` with `build_model_files()`
+    - [x] fix target-design.md §7 (shows `my_finetune.py`, no prefix)
     - [ ] show broken custom files in the model dropdown, not just stdout
     - model id comes from `build_model_files()` not the filename, so old logs still match
 - [ ] batch should actually batch (batch size 1 forever right now)

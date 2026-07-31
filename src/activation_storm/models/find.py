@@ -8,11 +8,10 @@ from ..loaded_model import LoadedModel
 from .base import ModelFile
 
 
-# Built-in model files are listed here on purpose rather than discovered, so the
-# stock set of models is always the same and always in the same order.
-BUILTIN_MODULES = ("transformer_lens", "gemma3_small")
-
-# Anything else in this folder called `custom_*.py` is picked up automatically.
+# Only the stock TransformerLens set is built in. Every other model file in this
+# folder is named `custom_*.py` and is picked up automatically, including the
+# Gemma one that ships with the app -- so the path a user's own model takes is
+# the same path an app model takes, and it is exercised on every start.
 CUSTOM_PREFIX = "custom_"
 
 
@@ -67,13 +66,12 @@ def build_registry(loaded_model: LoadedModel | None = None) -> dict[str, ModelFi
     loaded_model = loaded_model if loaded_model is not None else LoadedModel()
     registry: dict[str, ModelFile] = {}
 
-    from .gemma3_small import build_model_files as build_gemma_files
     from .transformer_lens import build_model_files as build_tl_files
 
-    builders = [("tl", build_tl_files), ("custom", build_gemma_files)]
+    builders = [("tl", build_tl_files)]
 
-    # Anything dropped into this folder joins the list the same way the built-in
-    # files do, which is what makes "add a model by adding one file" true.
+    # Everything else in this folder joins the list by being found, which is what
+    # makes "add a model by adding one file" true.
     loaded, failed = find_custom_modules()
     for module_name, error in failed:
         print(f"Skipped custom model file {module_name}.py: {error}")
