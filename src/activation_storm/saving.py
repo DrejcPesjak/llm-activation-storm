@@ -257,37 +257,6 @@ class SavedRun:
     activations_file: str | None
 
 
-# The eight metric names a version 1 file can contain, and the group each one
-# was nested under. Written down here rather than read from the metric registry
-# on purpose: an old file holds exactly these, while the registry holds whatever
-# is registered today and will drift away from it.
-VERSION_1_GROUPS = {
-    "activation_metrics": (
-        "layer_variance",
-        "kurtosis",
-        "top_energy_share",
-        "participation_ratio",
-    ),
-    "attention_metrics": ("mean_entropy", "sink_mass", "sink_head_ratio"),
-    "contribution_metrics": ("logit_shift_rms",),
-}
-
-
-def legacy_name(model_id: str) -> str:
-    """Map a model id written by an older version onto today's prefixed name.
-
-    Log files written before model names got a `tl:` / `custom:` prefix store the
-    bare id, e.g. `gpt2-small` or `google/gemma-3-4b-it`. Without this the same
-    model would look like two different ones, and old runs could not be compared
-    against new ones.
-    """
-    if ":" in model_id:
-        return model_id
-    if model_id == "google/gemma-3-4b-it":
-        return "custom:gemma-3-4b-it"
-    return f"tl:{model_id}"
-
-
 def read_runs(log_dir: str | Path) -> list[SavedRun]:
     """Every run in one flat folder, oldest file first.
 
@@ -305,23 +274,19 @@ def read_runs(log_dir: str | Path) -> list[SavedRun]:
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
             continue
-        for line_number, raw_line in enumerate(lines, start=1):
+        for raw_line in lines:
             raw_line = raw_line.strip()
             if not raw_line:
                 continue
             try:
-                record = json.loads(raw_line)
-                if int(record.get("format_version", 1)) >= 2:
-                    runs.append(_read_version_2(record, path))
-                else:
-                    runs.append(_read_version_1(record, path, line_number))
+                runs.append(_read_record(json.loads(raw_line), path))
             except (ValueError, TypeError, KeyError, LookupError, AttributeError):
                 continue
 
     return runs
 
 
-def _read_version_2(record: dict, path: Path) -> SavedRun:
+def _read_record(record: dict, path: Path) -> SavedRun:
     model = record["model"]
     prompt = record["prompt"]
     return SavedRun(
@@ -348,52 +313,6 @@ def _read_version_2(record: dict, path: Path) -> SavedRun:
             for entry in record["layers"]
         ],
         activations_file=record.get("activations_file"),
-    )
-
-
-def _read_version_1(record: dict, path: Path, line_number: int) -> SavedRun:
-    """The shape written before the format had a version number.
-
-    Metrics were nested in three groups; they come back flat, so nothing above
-    this function has to know two shapes.
-    """
-    model = record["model"]
-    layer_analysis = record["metrics"]["layer_analysis"]
-    if not isinstance(layer_analysis, list) or not layer_analysis:
-        raise ValueError("No layers in this record.")
-
-    layers = []
-    for entry in layer_analysis:
-        metrics = {}
-        for group, names in VERSION_1_GROUPS.items():
-            values = entry.get(group) or {}
-            for name in names:
-                metrics[name] = _as_float(values.get(name))
-        layers.append(
-            LayerNumbers(
-                layer=int(entry["layer_index"]),
-                metrics=metrics,
-                top_tokens=_read_top_tokens(entry.get("top_tokens")),
-            )
-        )
-
-    return SavedRun(
-        # Old files have no run id, so the file and line number is the identity.
-        run_id=f"{path.name}:{line_number}",
-        log_file=path.name,
-        timestamp=str(record["timestamp"]),
-        # Every version 1 record was made by clicking Analyze in the browser.
-        # That is a fact about these files, not a stand-in for an unknown value.
-        source="gui",
-        batch_id=None,
-        model_name=legacy_name(str(model["id"])),
-        model_label=str(model["label"]),
-        prompt_style=str(model.get("prompt_mode", "base")),
-        layer_count=int(model.get("layer_count") or len(layer_analysis)),
-        prompt=str(record["request"]["prompt"]),
-        target_token=str((record.get("context") or {}).get("target_token", "")),
-        layers=layers,
-        activations_file=None,
     )
 
 

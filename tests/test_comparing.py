@@ -20,76 +20,25 @@ def make_record(
     model_label: str,
     prompt: str,
     values: list[float],
-) -> dict:
-    return {
-        "timestamp": timestamp,
-        "log_type": "metrics",
-        "model": {
-            "id": model_id,
-            "label": model_label,
-            "prompt_mode": "base",
-            "layer_count": len(values),
-            "layer_width": 4,
-            "stage_sequence": ["embeddings", "attn_out", "resid_after_attn", "mlp_out", "resid_after_mlp"],
-        },
-        "request": {
-            "prompt": prompt,
-            "include_special_tokens": False,
-        },
-        "context": {
-            "tokens": ["hello"],
-            "target_position": 0,
-            "target_token_id": 1,
-            "target_token": "hello",
-        },
-        "metrics": {
-            "layer_analysis": [
-                {
-                    "layer_index": index,
-                    "top_tokens": [],
-                    "activation_metrics": {
-                        "layer_variance": value,
-                        "kurtosis": value + 1,
-                        "top_energy_share": value + 2,
-                        "participation_ratio": value + 3,
-                    },
-                    "attention_metrics": {
-                        "mean_entropy": value + 4,
-                        "sink_mass": value + 5,
-                        "sink_head_ratio": value + 6,
-                    },
-                    "contribution_metrics": {
-                        "logit_shift_rms": value + 7,
-                    },
-                }
-                for index, value in enumerate(values)
-            ]
-        },
-    }
-
-
-def make_version_2_record(
-    *,
-    timestamp: str,
-    model_name: str,
-    model_label: str,
-    prompt: str,
-    values: list[float],
-    run_id: str = "run_2026-04-06_10-00-00_abc123",
+    run_id: str | None = None,
     source: str = "gui",
     batch_id: str | None = None,
 ) -> dict:
-    """The same run as make_record above, written the way it is written today."""
+    """One saved run, in the only format there is.
+
+    `run_id` defaults to one built from the timestamp, so a test can name a run
+    without having to invent an id.
+    """
     return {
         "format_version": 2,
-        "run_id": run_id,
+        "run_id": run_id or f"run_{timestamp}",
         "timestamp": timestamp,
         "source": source,
         "batch_id": batch_id,
         "model": {
-            "name": model_name,
+            "name": model_id,
             "label": model_label,
-            "source": model_name.split(":", 1)[0],
+            "source": model_id.split(":", 1)[0] if ":" in model_id else "",
             "layer_count": len(values),
             "layer_width": 4,
             "stage_names": ["embeddings", "resid_after_mlp"],
@@ -173,8 +122,8 @@ class ComparingTests(unittest.TestCase):
 
         self.assertEqual(len(runs), 2)
         self.assertEqual(runs[0].prompt, "Second prompt")
-        self.assertEqual(runs[0].run_id, "metrics_2026-04-06_10-05.jsonl:1")
-        self.assertEqual(runs[1].run_id, "metrics_2026-04-06_10-00.jsonl:1")
+        self.assertEqual(runs[0].run_id, "run_2026-04-06T10:05:00")
+        self.assertEqual(runs[1].run_id, "run_2026-04-06T10:00:00")
 
     def test_average_returns_mean_and_std(self):
         self.write_records(
@@ -201,8 +150,8 @@ class ComparingTests(unittest.TestCase):
             {
                 "mode": "average",
                 "run_ids": [
-                    "metrics_2026-04-06_10-00.jsonl:1",
-                    "metrics_2026-04-06_10-00.jsonl:2",
+                    "run_2026-04-06T10:00:00",
+                    "run_2026-04-06T10:01:00",
                 ],
             }
         ).to_dict()
@@ -213,47 +162,6 @@ class ComparingTests(unittest.TestCase):
         self.assertEqual(series[-1]["mean"], 4.0)
         self.assertEqual(series[0]["std"], 1.0)
         self.assertEqual(result["group_a"]["metric_summaries"]["layer_variance"]["final_value"], 4.0)
-
-    def test_the_same_run_in_either_format_gives_the_same_numbers(self):
-        """The one test that says the format change moved nothing on the page.
-
-        The same values written the old way and the new way have to come out
-        the other end identical, or every saved run silently shifted.
-        """
-        values = [1.0, 2.5, 4.0]
-        old = make_record(
-            timestamp="2026-04-06T10:00:00",
-            model_id="gpt2-small",
-            model_label="GPT-2 Small",
-            prompt="Same prompt",
-            values=values,
-        )
-        new = make_version_2_record(
-            timestamp="2026-04-06T10:00:00",
-            model_name="tl:gpt2-small",
-            model_label="GPT-2 Small",
-            prompt="Same prompt",
-            values=values,
-        )
-        self.write_records("metrics_2026-04-06_10-00.jsonl", [old, new])
-
-        runs = self.store.list_runs()
-        self.assertEqual(len(runs), 2)
-        # the old bare id gained a prefix, so both are the same model
-        self.assertEqual({run.model_id for run in runs}, {"tl:gpt2-small"})
-
-        trends = {}
-        for run in runs:
-            result = self.store.compare(
-                {"mode": "average", "run_ids": [run.run_id]}
-            ).to_dict()
-            trends[run.run_id] = result["group_a"]["metric_trends"]
-
-        first, second = trends.values()
-        self.assertEqual(first, second)
-        # and the values are real, not two matching sets of nothing
-        self.assertEqual(first["layer_variance"][0]["mean"], 1.0)
-        self.assertEqual(first["layer_variance"][-1]["mean"], 4.0)
 
     def test_a_run_written_before_a_metric_existed_does_not_break_the_average(self):
         """Old and new runs sit in the same folder, so missing keys are normal."""
@@ -271,8 +179,9 @@ class ComparingTests(unittest.TestCase):
             prompt="Prompt two",
             values=[3.0, 5.0],
         )
-        for layer_entry in older["metrics"]["layer_analysis"]:
-            del layer_entry["attention_metrics"]
+        for layer_entry in older["layers"]:
+            for name in ("mean_entropy", "sink_mass", "sink_head_ratio"):
+                del layer_entry["metrics"][name]
 
         self.write_records("metrics_2026-04-06_10-00.jsonl", [complete, older])
 
@@ -280,8 +189,8 @@ class ComparingTests(unittest.TestCase):
             {
                 "mode": "average",
                 "run_ids": [
-                    "metrics_2026-04-06_10-00.jsonl:1",
-                    "metrics_2026-04-06_10-00.jsonl:2",
+                    "run_2026-04-06T10:00:00",
+                    "run_2026-04-06T10:01:00",
                 ],
             }
         ).to_dict()
@@ -297,9 +206,9 @@ class ComparingTests(unittest.TestCase):
         self.write_records(
             "metrics_2026-04-06_10-00.jsonl",
             [
-                make_version_2_record(
+                make_record(
                     timestamp="2026-04-06T10:00:00",
-                    model_name="tl:gpt2-small",
+                    model_id="tl:gpt2-small",
                     model_label="GPT-2 Small",
                     prompt="from a batch",
                     values=[1.0, 2.0],
@@ -307,9 +216,9 @@ class ComparingTests(unittest.TestCase):
                     source="batch",
                     batch_id="sweep-1",
                 ),
-                make_version_2_record(
+                make_record(
                     timestamp="2026-04-06T10:01:00",
-                    model_name="tl:gpt2-small",
+                    model_id="tl:gpt2-small",
                     model_label="GPT-2 Small",
                     prompt="from the browser",
                     values=[1.0, 2.0],
@@ -350,8 +259,8 @@ class ComparingTests(unittest.TestCase):
         result = self.store.compare(
             {
                 "mode": "two_groups",
-                "group_a_run_ids": ["metrics_2026-04-06_10-00.jsonl:1"],
-                "group_b_run_ids": ["metrics_2026-04-06_10-00.jsonl:2"],
+                "group_a_run_ids": ["run_2026-04-06T10:00:00"],
+                "group_b_run_ids": ["run_2026-04-06T10:01:00"],
             }
         ).to_dict()
 
@@ -386,16 +295,16 @@ class ComparingTests(unittest.TestCase):
                 {
                     "mode": "two_runs",
                     "run_ids": [
-                        "metrics_2026-04-06_10-00.jsonl:1",
-                        "metrics_2026-04-06_10-00.jsonl:2",
+                        "run_2026-04-06T10:00:00",
+                        "run_2026-04-06T10:01:00",
                     ],
                 }
             )
 
     def test_metric_names_come_from_saved_runs(self):
-        record = make_version_2_record(
+        record = make_record(
             timestamp="2026-04-06T10:00:00",
-            model_name="tl:gpt2-small",
+            model_id="tl:gpt2-small",
             model_label="GPT-2 Small",
             prompt="new metric",
             values=[1.0, 2.0],
@@ -413,9 +322,9 @@ class ComparingTests(unittest.TestCase):
         )
 
     def test_missing_metric_is_nan_instead_of_zero(self):
-        record = make_version_2_record(
+        record = make_record(
             timestamp="2026-04-06T10:00:00",
-            model_name="tl:gpt2-small",
+            model_id="tl:gpt2-small",
             model_label="GPT-2 Small",
             prompt="partial metric",
             values=[1.0, 2.0],

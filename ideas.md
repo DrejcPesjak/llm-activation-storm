@@ -65,10 +65,10 @@
 ## Cleanup after the A-D redesign
 
 - [x] delete `src/main.py` (dead)
-- [ ] v1 logs - stop carrying two formats
-    - [ ] script to convert the old logs to v2 (work on a copy)
-    - [ ] generate `run_id`s for the converted records
-    - [ ] delete `_read_version_1`, `VERSION_1_GROUPS`, `legacy_name` from saving.py + their tests
+- [x] v1 logs - stop carrying two formats
+    - [x] script to convert the old logs to v2 (work on a copy)
+    - [x] generate `run_id`s for the converted records
+    - [x] delete `_read_version_1`, `VERSION_1_GROUPS`, `legacy_name` from saving.py + their tests
     - no model rerun needed, the numbers are already in the file
     - `rendered_prompt` / `prompt_token_mask` / `target_token_id` never existed in v1, write null (nothing reads them back anyway)
     - compare page doesn't use any of the fields that get lost

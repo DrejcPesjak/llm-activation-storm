@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from activation_storm.saving import legacy_name, read_runs, save_run
+from activation_storm.saving import read_runs, save_run
 from activation_storm.types import LayerNumbers, ModelInfo, RunMetrics, TopToken
 
 
@@ -35,56 +35,6 @@ def fake_run(prompt: str = "hello") -> RunMetrics:
             for index in range(2)
         ],
     )
-
-
-def version_1_record(
-    *,
-    timestamp: str = "2026-04-06T10:00:00",
-    model_id: str = "gpt2-small",
-    values: list[float] | None = None,
-) -> dict:
-    """The shape written before the format had a version number."""
-    values = values if values is not None else [1.0, 2.0]
-    return {
-        "timestamp": timestamp,
-        "log_type": "metrics",
-        "model": {
-            "id": model_id,
-            "label": "GPT-2 Small",
-            "prompt_mode": "base",
-            "layer_count": len(values),
-            "layer_width": 768,
-            "stage_sequence": ["embeddings", "resid_after_mlp"],
-        },
-        "request": {"prompt": "old prompt", "include_special_tokens": False},
-        "context": {
-            "tokens": ["old"],
-            "target_position": 0,
-            "target_token_id": 1,
-            "target_token": "old",
-        },
-        "metrics": {
-            "layer_analysis": [
-                {
-                    "layer_index": index,
-                    "top_tokens": [{"token_id": 5, "token": "x", "logit": 1.5}],
-                    "activation_metrics": {
-                        "layer_variance": value,
-                        "kurtosis": value + 1,
-                        "top_energy_share": value + 2,
-                        "participation_ratio": value + 3,
-                    },
-                    "attention_metrics": {
-                        "mean_entropy": value + 4,
-                        "sink_mass": value + 5,
-                        "sink_head_ratio": value + 6,
-                    },
-                    "contribution_metrics": {"logit_shift_rms": value + 7},
-                }
-                for index, value in enumerate(values)
-            ]
-        },
-    }
 
 
 class WritingTests(unittest.TestCase):
@@ -193,77 +143,54 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual(run.layers[0].metrics["kurtosis"], 2.0)
         self.assertEqual(run.layers[0].top_tokens[0].token, "world")
 
-    def test_an_old_file_reads_back_flat(self):
-        self.write_lines(
-            "metrics_2026-04-06_10-00.jsonl",
-            [json.dumps(version_1_record())],
-        )
+    def test_a_record_missing_a_metric_still_loads(self):
+        """A run written before a metric existed keeps the metrics it does have.
 
-        runs = read_runs(self.log_dir)
+        The missing one is simply absent rather than filled in -- the compare
+        page turns an absent key into not-a-number when it averages.
+        """
+        run = fake_run()
+        del run.layers[0].metrics["kurtosis"]
+        save_run(run, log_dir=self.log_dir)
 
-        self.assertEqual(len(runs), 1)
-        run = runs[0]
-        # No id was stored back then, so the file and line is the identity.
-        self.assertEqual(run.run_id, "metrics_2026-04-06_10-00.jsonl:1")
-        self.assertEqual(run.source, "gui")
-        self.assertIsNone(run.batch_id)
-        # the bare id gains today's prefix so it groups with new runs
-        self.assertEqual(run.model_name, "tl:gpt2-small")
-        self.assertEqual(run.layers[0].metrics["layer_variance"], 1.0)
-        self.assertEqual(run.layers[0].metrics["sink_mass"], 6.0)
-        self.assertEqual(run.layers[0].metrics["logit_shift_rms"], 8.0)
+        read_back = read_runs(self.log_dir)[0]
 
-    def test_an_old_record_missing_a_group_reads_as_not_a_number(self):
-        record = version_1_record()
-        for layer_entry in record["metrics"]["layer_analysis"]:
-            del layer_entry["attention_metrics"]
-        self.write_lines("metrics_2026-04-06_10-00.jsonl", [json.dumps(record)])
-
-        run = read_runs(self.log_dir)[0]
-
-        self.assertNotEqual(run.layers[0].metrics["sink_mass"], run.layers[0].metrics["sink_mass"])
-        self.assertEqual(run.layers[0].metrics["layer_variance"], 1.0)
+        self.assertEqual(read_back.layers[0].metrics["layer_variance"], 1.0)
+        self.assertNotIn("kurtosis", read_back.layers[0].metrics)
 
     def test_a_bad_line_is_skipped_and_the_good_ones_around_it_survive(self):
+        good = json.loads(
+            save_run(fake_run("kept"), log_dir=self.log_dir)
+            .read_text(encoding="utf-8")
+            .strip()
+        )
         self.write_lines(
             "metrics_2026-04-06_10-00.jsonl",
-            [
-                json.dumps(version_1_record(timestamp="2026-04-06T10:00:00")),
-                "{broken",
-                "{}",
-                "",
-                json.dumps(version_1_record(timestamp="2026-04-06T10:02:00")),
-            ],
+            [json.dumps(good), "{broken", "{}", "", json.dumps(good)],
         )
 
-        runs = read_runs(self.log_dir)
+        runs = [run for run in read_runs(self.log_dir) if run.log_file.startswith("metrics_2026-04-06")]
 
         self.assertEqual(len(runs), 2)
-        self.assertEqual(runs[0].run_id, "metrics_2026-04-06_10-00.jsonl:1")
-        self.assertEqual(runs[1].run_id, "metrics_2026-04-06_10-00.jsonl:5")
+        self.assertTrue(all(run.prompt == "kept" for run in runs))
 
     def test_only_metrics_jsonl_files_are_read(self):
         """There is a stray .log file in the real log folder. Leave it alone."""
-        self.write_lines("metrics_2026-03-30_10-29.log", [json.dumps(version_1_record())])
-        self.write_lines("notes.jsonl", [json.dumps(version_1_record())])
-        self.write_lines("metrics_2026-04-06_10-00.jsonl", [json.dumps(version_1_record())])
+        record = json.loads(
+            save_run(fake_run(), log_dir=self.log_dir).read_text(encoding="utf-8").strip()
+        )
+        self.write_lines("metrics_2026-03-30_10-29.log", [json.dumps(record)])
+        self.write_lines("notes.jsonl", [json.dumps(record)])
+        self.write_lines("metrics_2026-04-06_10-00.jsonl", [json.dumps(record)])
 
-        runs = read_runs(self.log_dir)
+        read_files = {run.log_file for run in read_runs(self.log_dir)}
 
-        self.assertEqual([run.log_file for run in runs], ["metrics_2026-04-06_10-00.jsonl"])
+        self.assertIn("metrics_2026-04-06_10-00.jsonl", read_files)
+        self.assertNotIn("metrics_2026-03-30_10-29.log", read_files)
+        self.assertNotIn("notes.jsonl", read_files)
 
     def test_a_missing_folder_is_not_an_error(self):
         self.assertEqual(read_runs(self.log_dir / "nowhere"), [])
-
-    def test_old_and_new_runs_of_one_model_end_up_with_the_same_name(self):
-        """This is what lets an old run be compared against a new one."""
-        self.write_lines(
-            "metrics_2026-04-06_10-00.jsonl",
-            [json.dumps(version_1_record(model_id="google/gemma-3-4b-it"))],
-        )
-
-        self.assertEqual(read_runs(self.log_dir)[0].model_name, "custom:gemma-3-4b-it")
-        self.assertEqual(legacy_name("google/gemma-3-4b-it"), "custom:gemma-3-4b-it")
 
 
 if __name__ == "__main__":
