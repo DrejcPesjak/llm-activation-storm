@@ -25,6 +25,7 @@
 - [x] Add ipynb support (so it can be run on Google Colab or Kaggle):
     - [x] notebooks for simple and advanced code API usage
     - [x] 1 notebook, dashboard spinup (serve_kernel_port_as_iframe, or serve_kernel_port_as_window)
+    - [ ] 1 notebook for kaggle + ngrok (https://medium.com/data-science-collective/create-a-remote-llm-server-using-kaggle-notebooks-and-ollama-acb299ead1e5)
 - [x] Batch prompts 
     - [x] load files with multiple prompts (one per line, jsonl, txt, etc) - txt only, no jsonl yet
     - [x] visualize one or average over multiple prompts
@@ -72,11 +73,12 @@
     - no model rerun needed, the numbers are already in the file
     - `rendered_prompt` / `prompt_token_mask` / `target_token_id` never existed in v1, write null (nothing reads them back anyway)
     - compare page doesn't use any of the fields that get lost
+    - [x] remove scripts/convert_v1_logs.py and scripts/ full
 - [x] move the math from `analysis_metrics.py` into `metrics/*.py`, then delete it
     - [x] fix the imports in test_capture.py
     - keep the weakref one-pass cache in attention.py (~180ms/prompt at 200 tokens)
     - copy the ndim handling too
-- [ ] model discovery - only `tl` built in, everything else custom
+- [x] model discovery - only `tl` built in, everything else custom
     - [x] rename `models/gemma3_small.py` -> `custom_gemma3_novision.py`
     - [x] drop it from the builders list in `build_registry`
     - [x] document the rule: custom model files are `custom_*.py` with `build_model_files()`
@@ -97,11 +99,12 @@
 - [ ] test `analyze()` (nothing covers it)
 - [ ] `scale` - use it or stop sending it
     - computed per step and never read by app.js, so every layer is coloured relative to its own 99.5th percentile
-- [ ] docs
+- [x] docs
     - [x] README points at `TL_MODEL_SPECS` in `adapters.py` (deleted)
     - [x] AGENTS.md points at `cross_inspect.py` and `python -m src.activation_storm`
     - [x] delete `img/screenshot_2026-03-26.png` and `_2026-03-28.png` (unreferenced)
-    - [ ] clean out tmp/
+    - [x] remove tmp/ from git (rename design-constraints.md and target-design.md - then commit "empty" tmp/ folder)
+    - [x] refresh README , and add new screenshots
 - [ ] frontend tests (2100 lines, zero tests, `fetchJson`/`setStatus` duplicated in app.js and compare.js)
 
 ## Third phase - AutoML using activation metrics
